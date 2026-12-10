@@ -1,0 +1,264 @@
+"""Settings, OAuth integration, Instagram health check, and signed public media routes."""
+
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
+
+from ..config import TOKENS_DIR
+from ..models import DiscordLiveAlertRequest, SettingsPatchRequest
+from ..pipeline.bgm_engine import BGM_DIR, list_available_bgm_tracks, resolve_bgm_path
+from ..pipeline.intro_sfx import ensure_intro_sfx_wav
+from ..publishers.discord_webhook import send_discord_going_live, test_discord_webhook
+from ..publishers.instagram_reels import check_instagram_connection
+from ..publishers.youtube_shorts import (
+    complete_youtube_oauth,
+    create_youtube_auth_url,
+    disconnect_youtube,
+    get_youtube_auth_status,
+)
+from ..state import AppContext
+
+router = APIRouter(tags=["settings"])
+
+
+def _ctx(request: Request) -> AppContext:
+    return request.app.state.ctx
+
+
+@router.get("/api/settings")
+def get_settings(request: Request) -> dict[str, Any]:
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    return {
+        "settings": settings.to_public_dict(),
+        "quota": ctx.db.get_today_quota(),
+        "youtube": get_youtube_auth_status(settings.youtube_client_secrets_path),
+        "instagram": {
+            "configured": bool(settings.instagram_user_id and settings.instagram_access_token),
+            "cloudflared_available": ctx.stager.tunnel.is_available(),
+        },
+        "gemini": {
+            "configured": bool(settings.gemini_api_key),
+            "model": settings.gemini_model,
+        },
+        "discord": {
+            "configured": bool(settings.discord_webhook_url.strip()),
+            "auto_drop": settings.discord_auto_drop_enabled,
+            "auto_live_alert": settings.discord_auto_live_alert,
+        },
+    }
+
+
+@router.patch("/api/settings")
+def patch_settings(body: SettingsPatchRequest, request: Request) -> dict[str, Any]:
+    ctx = _ctx(request)
+    settings = ctx.db.update_settings(body.updates)
+    ctx.coordinator.sync_settings_from_db()
+    return {"settings": settings.to_public_dict()}
+
+
+@router.post("/api/settings/youtube/upload-secrets")
+async def upload_youtube_client_secrets(
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    ctx = _ctx(request)
+    TOKENS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = TOKENS_DIR / "client_secrets.json"
+    with dest.open("wb") as out:
+        shutil.copyfileobj(file.file, out)
+    ctx.db.update_settings({"youtube_client_secrets_path": "data/tokens/client_secrets.json"})
+    return get_youtube_auth_status("data/tokens/client_secrets.json")
+
+
+@router.get("/api/settings/youtube/auth-url")
+def youtube_auth_url(request: Request) -> dict[str, str]:
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    redirect_uri = str(request.base_url).rstrip("/") + "/api/settings/youtube/callback"
+    try:
+        url, state = create_youtube_auth_url(settings.youtube_client_secrets_path, redirect_uri)
+        return {"auth_url": url, "state": state, "redirect_uri": redirect_uri}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/settings/youtube/callback", response_class=HTMLResponse)
+def youtube_oauth_callback(
+    request: Request,
+    code: str = Query(...),
+    state: str | None = Query(default=None),
+) -> str:
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    redirect_uri = str(request.base_url).rstrip("/") + "/api/settings/youtube/callback"
+    try:
+        status = complete_youtube_oauth(
+            settings.youtube_client_secrets_path,
+            redirect_uri,
+            code,
+            state=state,
+        )
+        channel = status.get("channel_title") or "your YouTube channel"
+        return f"""
+        <html><body style="font-family:sans-serif;background:#0b0e14;color:#f8fafc;padding:40px;text-align:center;">
+          <h2 style="color:#10b981;">YouTube Connected Successfully!</h2>
+          <p>Authorized channel: <strong>{channel}</strong></p>
+          <p>You can close this tab and return to ClipForge Studio.</p>
+          <script>if (window.opener) window.opener.postMessage({{type:'youtube_oauth_done'}}, '*');</script>
+        </body></html>
+        """
+    except Exception as exc:
+        return f"""
+        <html><body style="font-family:sans-serif;background:#0b0e14;color:#f8fafc;padding:40px;text-align:center;">
+          <h2 style="color:#ff4655;">YouTube Authorization Failed</h2>
+          <p>{exc}</p>
+        </body></html>
+        """
+
+
+@router.post("/api/settings/youtube/disconnect")
+def youtube_disconnect(request: Request) -> dict[str, Any]:
+    disconnect_youtube()
+    settings = _ctx(request).db.get_effective_settings()
+    return get_youtube_auth_status(settings.youtube_client_secrets_path)
+
+
+@router.get("/api/settings/instagram/test")
+def test_instagram(request: Request) -> dict[str, Any]:
+    settings = _ctx(request).db.get_effective_settings()
+    return check_instagram_connection(settings)
+
+
+@router.get("/api/settings/bgm")
+def list_bgm_tracks(request: Request) -> dict[str, Any]:
+    settings = _ctx(request).db.get_effective_settings()
+    return {
+        "tracks": list_available_bgm_tracks(),
+        "active_track": settings.bgm_track,
+    }
+
+
+@router.get("/api/settings/bgm/preview")
+def preview_bgm_track(track_id: str = Query(...)):
+    """Stream a built-in or uploaded custom BGM track for in-browser listening."""
+    audio_path = resolve_bgm_path(track_id)
+    if not audio_path or not audio_path.exists():
+        raise HTTPException(status_code=404, detail="BGM track not found or disabled")
+    ext_map = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+    }
+    media_type = ext_map.get(audio_path.suffix.lower(), "audio/wav")
+    return FileResponse(audio_path, media_type=media_type)
+
+
+@router.get("/api/settings/sfx/{preset_id}/preview")
+def preview_intro_sfx(preset_id: str):
+    """Stream a synthesized intro sound effect WAV for in-browser listening."""
+    sfx_path = ensure_intro_sfx_wav(preset_id)
+    if not sfx_path or not sfx_path.exists():
+        raise HTTPException(status_code=404, detail="Sound effect preset not found or disabled")
+    return FileResponse(sfx_path, media_type="audio/wav")
+
+
+@router.post("/api/settings/bgm/upload")
+async def upload_custom_bgm(
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    orig_name = Path(file.filename or "bgm.mp3").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in {".mp3", ".wav", ".m4a", ".ogg"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported audio format. Upload an .mp3, .wav, .m4a, or .ogg file.",
+        )
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(orig_name).stem).strip("._") or "track"
+    BGM_DIR.mkdir(parents=True, exist_ok=True)
+    dest = BGM_DIR / f"custom_{safe_stem}{ext}"
+    with dest.open("wb") as out:
+        shutil.copyfileobj(file.file, out)
+    track_id = f"custom:{dest.name}"
+    _ctx(request).db.update_settings({"bgm_track": track_id, "bgm_enabled": True})
+    return {
+        "track_id": track_id,
+        "tracks": list_available_bgm_tracks(),
+    }
+
+
+class DiscordTestBody(BaseModel):
+    webhook_url: str | None = None
+
+
+@router.post("/api/settings/discord/test")
+def test_discord(request: Request, body: DiscordTestBody | None = None) -> dict[str, Any]:
+    settings = _ctx(request).db.get_effective_settings()
+    url = (body.webhook_url if body and body.webhook_url else settings.discord_webhook_url).strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Discord Webhook URL is empty. Save one first.")
+    try:
+        return test_discord_webhook(url)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/settings/discord/going-live")
+def send_going_live_alert(body: DiscordLiveAlertRequest, request: Request) -> dict[str, Any]:
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    url = settings.discord_webhook_url.strip()
+    if not url:
+        raise HTTPException(
+            status_code=400,
+            detail="Discord Webhook URL is not configured. Add it under Settings -> Discord.",
+        )
+
+    obs_frame: Path | None = None
+    if body.attach_obs_frame:
+        try:
+            obs_status = ctx.coordinator.obs.get_status()
+            if obs_status.get("connected"):
+                obs_frame = ctx.coordinator.obs.capture_live_frame()
+        except Exception:
+            obs_frame = None
+
+    try:
+        res = send_discord_going_live(
+            url,
+            stream_url=body.stream_url,
+            stream_title=body.stream_title,
+            custom_message=body.custom_message or settings.discord_live_message,
+            role_ping=settings.discord_role_ping,
+            obs_frame_path=obs_frame,
+        )
+        return {**res, "attached_obs_frame": bool(obs_frame)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/public/media/{token}.mp4")
+def serve_public_staged_media(token: str, request: Request):
+    """Short-lived signed HTTPS video route pulled by Meta's Instagram Reels servers."""
+    path = _ctx(request).stager.registry.resolve(token)
+    if not path:
+        raise HTTPException(status_code=404, detail="Media staging token invalid or expired")
+    return FileResponse(path, media_type="video/mp4")
+
+
+@router.get("/api/public/media/{token}.jpg")
+def serve_public_staged_cover(token: str, request: Request):
+    """Short-lived signed HTTPS JPEG cover_url route pulled by Meta's Instagram Reels servers."""
+    path = _ctx(request).stager.registry.resolve(token)
+    if not path:
+        raise HTTPException(status_code=404, detail="Cover staging token invalid or expired")
+    return FileResponse(path, media_type="image/jpeg")

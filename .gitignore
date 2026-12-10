@@ -1,0 +1,46 @@
+# Environment & Secrets (NEVER commit!)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# User runtime data, databases, OAuth tokens, recordings, renders, backups
+data/*
+!data/assets/
+!data/assets/**
+data/assets/bgm/custom_*
+
+# Python / Backend virtualenvs & caches
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+backend/.pytest_cache/
+*.egg-info/
+
+# Frontend dependencies & build caches
+frontend/node_modules/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# PyInstaller & Inno Setup build outputs (published via GitHub Releases, not git)
+dist_app/
+dist_installer/
+build_pyinstaller/
+build/
+*.spec.bak
+
+# Local workspace agent/tooling files & desktop shortcut
+.agent/
+.agents/
+.impeccable/
+skills-lock.json
+ClipForge Studio.lnk
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

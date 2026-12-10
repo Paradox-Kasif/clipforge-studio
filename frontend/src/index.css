@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #090c12;
+  --bg-rail: #070a0f;
+  --bg-panel: #101520;
+  --bg-elevated: #161d2c;
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --accent-primary: #d62839;
+  --accent-primary-hover: #be1e2d;
+  --accent-focus: #ff6b78;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: #f1f5f9;
+    caret-color: var(--accent-focus);
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent-focus);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg-canvas);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27344d;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a4c6e;
+  }
+}
+
+.studio-card {
+  @apply bg-obsidian-850 border border-slate-800/90 rounded-xl shadow-sm;
+}
+
+.studio-surface {
+  @apply bg-obsidian-900 border border-slate-800/80 rounded-lg;
+}
+
+.studio-input {
+  @apply w-full bg-obsidian-900 border border-slate-700/90 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-crimson-400 focus:ring-1 focus:ring-crimson-400/50 transition;
+}
+
+.studio-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-crimson-500 hover:bg-crimson-600 text-white font-semibold text-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.studio-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-obsidian-800 hover:bg-obsidian-700 border border-slate-700 text-slate-100 font-medium text-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.studio-btn-danger {
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-red-950/80 hover:bg-red-900/80 border border-red-500/40 text-red-200 font-semibold text-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

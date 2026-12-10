@@ -1,0 +1,3 @@
+# Optional local GPU/CPU word-level speech-to-text captions
+# Install with: backend\.venv\Scripts\pip.exe install -r backend\requirements-whisper.txt
+faster-whisper>=1.1.0
