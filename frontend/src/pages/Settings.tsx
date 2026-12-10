@@ -3,6 +3,7 @@ import {
   BellRing,
   CalendarClock,
   CheckCircle2,
+  HardDrive,
   Image as ImageIcon,
   KeyRound,
   Mic,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { StorageManagerPanel } from "../components/StorageManagerPanel";
 import type {
   BgmTrackOption,
   MicrophoneDevice,
@@ -33,7 +35,7 @@ interface SettingsPageProps {
   onSettingsSaved: () => void;
 }
 
-type SettingsTab = "obs" | "triggers" | "audio" | "ai" | "scheduler" | "platforms";
+type SettingsTab = "obs" | "triggers" | "audio" | "ai" | "scheduler" | "platforms" | "storage";
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSaved }) => {
   const [data, setData] = useState<SettingsPayload | null>(null);
@@ -296,6 +298,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
     { id: "ai", label: "AI & Subtitles", icon: Sparkles },
     { id: "scheduler", label: "Drip Scheduler", icon: CalendarClock },
     { id: "platforms", label: "Publishing & Discord", icon: BellRing },
+    { id: "storage", label: "Storage & Cleanup", icon: HardDrive },
   ];
 
   const activeSfx =
@@ -1597,6 +1600,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                 </div>
               </section>
             </div>
+          )}
+
+          {/* TAB 7: STORAGE & CLEANUP */}
+          {tab === "storage" && (
+            <StorageManagerPanel notify={notify} onDataChanged={onSettingsSaved} />
           )}
         </div>
       </div>

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import APP_ROOT, PROJECT_ROOT
-from .routes import clips, layouts, live, scanner, scheduler, settings, thumbnails
+from .routes import clips, layouts, live, scanner, scheduler, settings, storage, thumbnails
 from .state import AppContext
 
 logging.basicConfig(
@@ -35,7 +35,7 @@ def create_app(db_path: Path | None = None, *, start_background: bool = True) ->
 
     app = FastAPI(
         title="ClipForge Studio API",
-        version="1.1.0",
+        version="1.2.0",
         description="Automated YouTube & Kick stream clipping, Valorant hype detection, 9:16 NVENC rendering, cat meme captions, and Shorts/Reels publishing.",
         lifespan=lifespan,
     )
@@ -60,6 +60,7 @@ def create_app(db_path: Path | None = None, *, start_background: bool = True) ->
     app.include_router(settings.router)
     app.include_router(thumbnails.router)
     app.include_router(scheduler.router)
+    app.include_router(storage.router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

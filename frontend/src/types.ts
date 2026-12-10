@@ -331,3 +331,48 @@ export interface BgmTrackOption {
   description: string;
   source: "builtin" | "custom";
 }
+
+export interface StorageReplayFile {
+  name: string;
+  size_mb: number;
+  modified_at: string;
+  age_hours: number;
+  in_use_by_clip_ids: number[];
+}
+
+export interface StorageClipMediaRow {
+  id: number;
+  title: string;
+  status: string;
+  published: boolean;
+  raw_exists: boolean;
+  raw_mb: number;
+  raw_name: string;
+  raw_managed: boolean;
+  edited_exists: boolean;
+  edited_mb: number;
+  created_at: string;
+}
+
+export interface StorageSummary {
+  total_managed_mb: number;
+  categories: {
+    raw_clips: { files: number; size_mb: number };
+    rendered_clips: { files: number; size_mb: number };
+    temp_cache: { files: number; size_mb: number };
+    thumbs_and_meta: { files: number; size_mb: number };
+    orphans: { files: number; size_mb: number };
+  };
+  published_clips: { count: number; size_mb: number };
+  reclaimable_raw: { count: number; size_mb: number };
+  replay_dir: {
+    path: string;
+    exists: boolean;
+    total_files: number;
+    total_mb: number;
+    unused_files: number;
+    unused_mb: number;
+  };
+  replays: StorageReplayFile[];
+  clips_media: StorageClipMediaRow[];
+}

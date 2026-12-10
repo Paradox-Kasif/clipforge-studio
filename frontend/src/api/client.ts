@@ -12,6 +12,7 @@ import type {
   ScheduledPostRecord,
   ScheduleResponse,
   SettingsPayload,
+  StorageSummary,
   ThumbnailStyleOption,
   VideoOverlayItem,
   VoiceStatus,
@@ -379,6 +380,46 @@ export const api = {
     req<ScheduledPostRecord>(`/api/scheduler/${postId}/publish-now`, { method: "POST" }),
   deleteScheduledPost: (postId: number) =>
     req<{ deleted: boolean; id: number }>(`/api/scheduler/${postId}`, { method: "DELETE" }),
+
+  // Local Storage & Replay Buffer Cleanup
+  getStorageSummary: () => req<StorageSummary>("/api/storage/summary"),
+  cleanupTempCache: () =>
+    req<{ deleted_files: number; freed_mb: number }>("/api/storage/cleanup/temp", {
+      method: "POST",
+    }),
+  cleanupOrphanFiles: () =>
+    req<{ deleted_files: number; freed_mb: number }>("/api/storage/cleanup/orphans", {
+      method: "POST",
+    }),
+  cleanupPublishedClips: (mode: "media_only" | "delete_records", include_external_raw = true) =>
+    req<{ affected_clips: number; deleted_files: number; freed_mb: number; mode: string }>(
+      "/api/storage/cleanup/published",
+      {
+        method: "POST",
+        body: JSON.stringify({ mode, include_external_raw }),
+      }
+    ),
+  cleanupRawKeepEdited: (clip_ids?: number[] | null, include_external_raw = true) =>
+    req<{ deleted_files: number; freed_mb: number }>("/api/storage/cleanup/raw-keep-edited", {
+      method: "POST",
+      body: JSON.stringify({ clip_ids: clip_ids ?? null, include_external_raw }),
+    }),
+  deleteReplayFiles: (filenames: string[]) =>
+    req<{ deleted_files: number; freed_mb: number; skipped: string[] }>(
+      "/api/storage/replays/delete",
+      {
+        method: "POST",
+        body: JSON.stringify({ filenames }),
+      }
+    ),
+  disposeClipMedia: (clipId: number, target: "raw" | "edited" | "both" | "record") =>
+    req<{ clip_id: number; target: string; deleted_files: number; freed_mb: number }>(
+      `/api/storage/clips/${clipId}/dispose`,
+      {
+        method: "POST",
+        body: JSON.stringify({ target }),
+      }
+    ),
 };
 
 export function createEventsSocket(onEvent: (msg: any) => void): WebSocket {

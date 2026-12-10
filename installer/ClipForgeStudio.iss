@@ -3,7 +3,7 @@
 ; Cloudflared, built-in SFX/BGM, and all 2,170 transparent cat meme stickers.
 
 #define MyAppName "ClipForge Studio"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Paradox-Kasif"
 #define MyAppURL "https://github.com/Paradox-Kasif/clipforge-studio"
 #define MyAppExeName "ClipForgeStudio.exe"

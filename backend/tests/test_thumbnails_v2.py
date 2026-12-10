@@ -221,7 +221,7 @@ def test_instagram_reels_stages_and_sends_cover_url(tmp_path: Path) -> None:
 
     stager = MediaStager()
     settings = Settings(
-        instagram_user_id="17841401963450113",
+        instagram_user_id="17841400000000001",
         instagram_access_token="EAAG_TEST_TOKEN",
         instagram_staging_provider="custom_url",
         public_media_base_url="https://clips.example.com",

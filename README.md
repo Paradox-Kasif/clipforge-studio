@@ -6,7 +6,7 @@
 
 ## Install (All-in-One Windows Desktop App)
 
-Download the latest **`ClipForgeStudio-Setup-1.1.0.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
+Download the latest **`ClipForgeStudio-Setup-1.2.0.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
 
 Everything is pre-bundled inside the installer — **no Python, Node.js, FFmpeg, or Cloudflared setup required**:
 - Standalone Windows desktop app (`ClipForgeStudio.exe`) with System Tray controls
@@ -32,6 +32,7 @@ Everything is pre-bundled inside the installer — **no Python, Node.js, FFmpeg,
 - **Per-Clip Post-Render Effect Switches:** Automated hands-free pipeline runs end-to-end on live captures, while every clip can be re-rendered afterward with individual toggles for captions, cat memes, reaction zoom, hook banner, intro FX/SFX, and BGM.
 - **Manual Brand Logos, Images & Copyright Overlays:** Upload transparent PNG/WebP logos or custom images, add crisp copyright/text watermarks (`© @handle`), drag them directly on top of the 9:16 video preview with size, opacity, and start/end timing controls, and optionally save them as global defaults for all future clips.
 - **1-Click Clip Downloads:** Download the **Edited 9:16 MP4**, **Raw Full Replay**, or **Raw Trimmed Moment** directly from Review Queue or Clip Studio.
+- **Local Storage & OBS Replay Buffer Cleanup Manager:** Inspect disk usage across managed clips, temp/VOD caches, orphan files, and your OBS Replay Buffer folder — dispose heavy raw replays while keeping edited 9:16 clips, free media for already-published clips, or batch-delete unused OBS replays with safety confirmations.
 
 ### AI Covers, Scheduling & Distribution
 - **AI Thumbnail & 9:16 Cover Studio:** Pro Esports Compositor (with `rembg` facecam cutout), Cloudflare FLUX, or Gemini image generation.
@@ -69,7 +70,7 @@ Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSo
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\installer\build_installer.ps1
 ```
-Output installer: `dist_installer\ClipForgeStudio-Setup-1.1.0.exe`.
+Output installer: `dist_installer\ClipForgeStudio-Setup-1.2.0.exe`.
 
 ---
 
