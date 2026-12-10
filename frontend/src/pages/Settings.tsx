@@ -3,6 +3,7 @@ import {
   BellRing,
   CalendarClock,
   CheckCircle2,
+  Image as ImageIcon,
   KeyRound,
   Mic,
   Music,
@@ -11,6 +12,7 @@ import {
   Sliders,
   Sparkles,
   Square,
+  Trash2,
   Tv,
   Upload,
   Volume2,
@@ -18,7 +20,13 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import type { BgmTrackOption, MicrophoneDevice, SettingsPayload } from "../types";
+import type {
+  BgmTrackOption,
+  MicrophoneDevice,
+  OverlayAssetItem,
+  SettingsPayload,
+  VideoOverlayItem,
+} from "../types";
 
 interface SettingsPageProps {
   notify: (msg: string, tone?: "ok" | "err") => void;
@@ -32,6 +40,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
   const [form, setForm] = useState<Record<string, any>>({});
   const [bgmTracks, setBgmTracks] = useState<BgmTrackOption[]>([]);
   const [mics, setMics] = useState<MicrophoneDevice[]>([]);
+  const [overlayAssets, setOverlayAssets] = useState<OverlayAssetItem[]>([]);
+  const [defaultOverlays, setDefaultOverlays] = useState<VideoOverlayItem[]>([]);
   const [tab, setTab] = useState<SettingsTab>("obs");
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -41,6 +51,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
   const [confirmDisconnectYt, setConfirmDisconnectYt] = useState(false);
   const secretsRef = useRef<HTMLInputElement>(null);
   const bgmUploadRef = useRef<HTMLInputElement>(null);
+  const overlayAssetUploadRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const stopPreview = () => {
@@ -75,15 +86,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
 
   const load = async () => {
     try {
-      const [res, bgm, micList] = await Promise.all([
+      const [res, bgm, micList, ovData] = await Promise.all([
         api.getSettings(),
         api.listBgmTracks(),
         api.listVoiceDevices().catch(() => []),
+        api.getOverlays().catch(() => ({ assets: [], default_overlays: [] })),
       ]);
       setData(res);
       setForm(res.settings);
       setBgmTracks((bgm.tracks || []).filter((t) => t.id !== "none"));
       setMics(micList || []);
+      setOverlayAssets(ovData.assets || []);
+      setDefaultOverlays(ovData.default_overlays || []);
       setLoadError(null);
     } catch (e: any) {
       setLoadError(e.message || "Could not load settings.");
@@ -116,6 +130,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
   const switchTab = (next: SettingsTab) => {
     stopPreview();
     setTab(next);
+  };
+
+  const handleUploadOverlayAsset = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const res = await api.uploadOverlayAsset(f);
+      setOverlayAssets(res.assets || []);
+      notify(`Uploaded brand asset "${res.asset.label}".`);
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      if (overlayAssetUploadRef.current) overlayAssetUploadRef.current.value = "";
+    }
+  };
+
+  const handleDeleteOverlayAsset = async (filename: string) => {
+    try {
+      const res = await api.deleteOverlayAsset(filename);
+      setOverlayAssets(res.assets || []);
+      notify("Removed brand asset.");
+    } catch (err: any) {
+      notify(err.message, "err");
+    }
+  };
+
+  const handleClearDefaultOverlays = async () => {
+    try {
+      await api.saveDefaultOverlays([]);
+      setDefaultOverlays([]);
+      notify("Cleared default brand overlays for new clips.");
+    } catch (err: any) {
+      notify(err.message, "err");
+    }
   };
 
   const handleSave = async () => {
@@ -943,6 +991,86 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                       className="w-full accent-crimson-500 disabled:opacity-45"
                     />
                   </div>
+                </div>
+
+                {/* Brand Assets & Default Video Overlays Library */}
+                <div className="pt-4 border-t border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-white flex items-center gap-2">
+                        <ImageIcon className="w-4 h-4 text-cyan-300" />
+                        Brand Logos &amp; Custom Overlay Assets
+                      </h4>
+                      <p className="max-w-[68ch] text-xs text-slate-400 mt-0.5">
+                        Upload transparent PNG/WebP logos, sponsor badges, or custom images to drag
+                        onto any clip in Review Queue, or set global copyright watermarks for new clips.
+                      </p>
+                    </div>
+                    <input
+                      ref={overlayAssetUploadRef}
+                      type="file"
+                      accept=".png,.webp,.jpg,.jpeg"
+                      onChange={handleUploadOverlayAsset}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => overlayAssetUploadRef.current?.click()}
+                      className="studio-btn-secondary text-xs px-3 py-2 whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" /> Upload Logo / Image
+                    </button>
+                  </div>
+
+                  {overlayAssets.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {overlayAssets.map((a) => (
+                        <div
+                          key={a.filename}
+                          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-obsidian-950 border border-slate-800 text-xs text-slate-200"
+                        >
+                          <img
+                            src={a.url}
+                            alt={a.label}
+                            className="w-7 h-7 object-contain rounded bg-obsidian-800"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-medium truncate max-w-[130px]">{a.label}</div>
+                            <div className="text-slate-400 font-mono tabular">
+                              {a.width}×{a.height}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOverlayAsset(a.filename)}
+                            aria-label={`Delete ${a.label}`}
+                            className="p-1 text-slate-400 hover:text-red-300"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      No brand logos or custom images uploaded yet.
+                    </p>
+                  )}
+
+                  {defaultOverlays.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-xs">
+                      <span className="text-emerald-300">
+                        {defaultOverlays.length} default brand overlay(s) active for newly captured clips.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearDefaultOverlays}
+                        className="text-slate-300 hover:text-white underline"
+                      >
+                        Clear Defaults
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </>

@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     meme_sticker_size: int = Field(default=132)  # compact sticker max height in px on 1080x1920
     meme_sticker_min_gap_sec: float = Field(default=3.0)
     meme_sticker_max_per_clip: int = Field(default=8)
+    default_overlays_json: str = Field(default="[]")  # optional global brand logo / copyright watermarks
 
     # Smart Peak-Time Drip Scheduler
     scheduler_timezone: str = Field(default="Asia/Kolkata")

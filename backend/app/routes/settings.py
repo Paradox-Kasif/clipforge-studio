@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -12,9 +13,15 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from ..config import TOKENS_DIR
-from ..models import DiscordLiveAlertRequest, SettingsPatchRequest
+from ..models import DiscordLiveAlertRequest, SettingsPatchRequest, VideoOverlayItem
 from ..pipeline.bgm_engine import BGM_DIR, list_available_bgm_tracks, resolve_bgm_path
 from ..pipeline.intro_sfx import ensure_intro_sfx_wav
+from ..pipeline.overlays import (
+    delete_overlay_asset,
+    list_overlay_assets,
+    resolve_overlay_asset_path,
+    save_overlay_asset,
+)
 from ..publishers.discord_webhook import send_discord_going_live, test_discord_webhook
 from ..publishers.instagram_reels import check_instagram_connection
 from ..publishers.youtube_shorts import (
@@ -193,6 +200,75 @@ async def upload_custom_bgm(
     return {
         "track_id": track_id,
         "tracks": list_available_bgm_tracks(),
+    }
+
+
+class DefaultOverlaysBody(BaseModel):
+    overlays: list[VideoOverlayItem]
+
+
+@router.get("/api/settings/overlays")
+def get_overlay_assets_and_defaults(request: Request) -> dict[str, Any]:
+    """List uploaded brand logos/images plus saved global default overlays."""
+    settings = _ctx(request).db.get_effective_settings()
+    defaults: list[dict[str, Any]] = []
+    try:
+        raw = json.loads(settings.default_overlays_json or "[]")
+        if isinstance(raw, list):
+            defaults = [VideoOverlayItem(**item).model_dump() for item in raw]
+    except Exception:
+        defaults = []
+    return {
+        "assets": list_overlay_assets(),
+        "default_overlays": defaults,
+    }
+
+
+@router.post("/api/settings/overlays/upload")
+async def upload_overlay_asset(
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    try:
+        asset = save_overlay_asset(file.filename or "logo.png", raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "asset": asset,
+        "assets": list_overlay_assets(),
+    }
+
+
+@router.get("/api/settings/overlays/file/{filename}")
+def get_overlay_asset_file(filename: str):
+    path = resolve_overlay_asset_path(filename)
+    if not path:
+        raise HTTPException(status_code=404, detail="Overlay asset not found")
+    ext = path.suffix.lower()
+    media_type = {
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }.get(ext, "application/octet-stream")
+    return FileResponse(path, media_type=media_type)
+
+
+@router.delete("/api/settings/overlays/file/{filename}")
+def remove_overlay_asset_file(filename: str) -> dict[str, Any]:
+    deleted = delete_overlay_asset(filename)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Overlay asset not found")
+    return {"deleted": True, "filename": filename, "assets": list_overlay_assets()}
+
+
+@router.put("/api/settings/overlays/defaults")
+def save_default_overlays(body: DefaultOverlaysBody, request: Request) -> dict[str, Any]:
+    serialized = json.dumps([ov.model_dump() for ov in body.overlays])
+    _ctx(request).db.update_settings({"default_overlays_json": serialized})
+    return {
+        "default_overlays": [ov.model_dump() for ov in body.overlays],
+        "count": len(body.overlays),
     }
 
 

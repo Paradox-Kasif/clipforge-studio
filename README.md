@@ -6,7 +6,7 @@
 
 ## Install (All-in-One Windows Desktop App)
 
-Download the latest **`ClipForgeStudio-Setup-1.0.0.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
+Download the latest **`ClipForgeStudio-Setup-1.1.0.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
 
 Everything is pre-bundled inside the installer — **no Python, Node.js, FFmpeg, or Cloudflared setup required**:
 - Standalone Windows desktop app (`ClipForgeStudio.exe`) with System Tray controls
@@ -30,6 +30,7 @@ Everything is pre-bundled inside the installer — **no Python, Node.js, FFmpeg,
 - **Animated Captions + 2,170 Emotion-Matched Cat Meme Cutouts:** Word-level active-highlight ASS captions (`faster-whisper` or Gemini fallback) paired with compact, background-removed cat meme cutouts anchored snugly above the exact invoking Hinglish/English word with a subtle matte contrast outline (no neon/glow).
 - **Retention & Audio Engine:** 0–2.5s **Viral Hook Banner**, split-second **Intro Zoom/Flash + SFX**, **Facecam Reaction Zoom-Punch** on loudest vocal peak, and **Auto-Ducked BGM** (`sidechaincompress`) with built-in audio previews & custom MP3/WAV uploads.
 - **Per-Clip Post-Render Effect Switches:** Automated hands-free pipeline runs end-to-end on live captures, while every clip can be re-rendered afterward with individual toggles for captions, cat memes, reaction zoom, hook banner, intro FX/SFX, and BGM.
+- **Manual Brand Logos, Images & Copyright Overlays:** Upload transparent PNG/WebP logos or custom images, add crisp copyright/text watermarks (`© @handle`), drag them directly on top of the 9:16 video preview with size, opacity, and start/end timing controls, and optionally save them as global defaults for all future clips.
 - **1-Click Clip Downloads:** Download the **Edited 9:16 MP4**, **Raw Full Replay**, or **Raw Trimmed Moment** directly from Review Queue or Clip Studio.
 
 ### AI Covers, Scheduling & Distribution
@@ -68,7 +69,7 @@ Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSo
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\installer\build_installer.ps1
 ```
-Output installer: `dist_installer\ClipForgeStudio-Setup-1.0.0.exe`.
+Output installer: `dist_installer\ClipForgeStudio-Setup-1.1.0.exe`.
 
 ---
 

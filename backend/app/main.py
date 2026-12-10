@@ -35,7 +35,7 @@ def create_app(db_path: Path | None = None, *, start_background: bool = True) ->
 
     app = FastAPI(
         title="ClipForge Studio API",
-        version="1.0.0",
+        version="1.1.0",
         description="Automated YouTube & Kick stream clipping, Valorant hype detection, 9:16 NVENC rendering, cat meme captions, and Shorts/Reels publishing.",
         lifespan=lifespan,
     )

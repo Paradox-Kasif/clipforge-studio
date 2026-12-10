@@ -10,6 +10,7 @@ data/*
 !data/assets/
 !data/assets/**
 data/assets/bgm/custom_*
+data/assets/overlays/
 
 # Python / Backend virtualenvs & caches
 backend/.venv/

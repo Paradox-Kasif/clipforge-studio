@@ -47,6 +47,31 @@ export interface CaptionSegment {
   words?: CaptionWord[];
 }
 
+export interface VideoOverlayItem {
+  id: string;
+  kind: "image" | "text";
+  label: string;
+  asset_filename?: string | null;
+  text: string;
+  x: number;
+  y: number;
+  scale: number;
+  opacity: number;
+  start_sec?: number | null;
+  end_sec?: number | null;
+  color: string;
+  enabled: boolean;
+}
+
+export interface OverlayAssetItem {
+  filename: string;
+  label: string;
+  width: number;
+  height: number;
+  size_kb: number;
+  url: string;
+}
+
 export interface ClipRecord {
   id: number;
   trigger_source: "chat_clip" | "chat_spike" | "hotkey" | "voice_clip" | "manual" | "vod_scan" | "simulation";
@@ -76,6 +101,7 @@ export interface ClipRecord {
   hook_banner_enabled: boolean;
   reaction_zoom_enabled: boolean;
   meme_stickers_enabled?: boolean;
+  overlays?: VideoOverlayItem[];
   bgm_enabled: boolean;
   bgm_track: string | null;
   transcript: CaptionSegment[];

@@ -8,13 +8,19 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
+  Image as ImageIcon,
   Instagram,
+  Layers,
+  Move,
   RefreshCw,
   Save,
   Send,
   Sparkles,
   Square,
   Trash2,
+  Type,
+  Upload,
   Volume2,
   Wand2,
   X,
@@ -27,8 +33,10 @@ import type {
   CaptionSegment,
   ClipRecord,
   LayoutPreset,
+  OverlayAssetItem,
   SettingsPayload,
   ThumbnailStyleOption,
+  VideoOverlayItem,
 } from "../types";
 
 interface SwitchTileProps {
@@ -131,6 +139,12 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   const [memeStickersEnabled, setMemeStickersEnabled] = useState(
     clip.meme_stickers_enabled ?? true
   );
+  const [overlays, setOverlays] = useState<VideoOverlayItem[]>(clip.overlays || []);
+  const [overlayAssets, setOverlayAssets] = useState<OverlayAssetItem[]>([]);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(
+    (clip.overlays && clip.overlays[0]?.id) || null
+  );
+  const [showOverlayPreview, setShowOverlayPreview] = useState(true);
   const [bgmTrack, setBgmTrack] = useState<string>(clip.bgm_track || "");
   const [bgmTracks, setBgmTracks] = useState<BgmTrackOption[]>([]);
   const [defaultBgmTrack, setDefaultBgmTrack] = useState<string>("phonk_pulse");
@@ -157,6 +171,15 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   >(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const overlayUploadRef = useRef<HTMLInputElement | null>(null);
+  const dragStateRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevStatusRef = useRef<ClipRecord["status"]>(clip.status);
@@ -190,6 +213,8 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       setReactionZoomEnabled(clip.reaction_zoom_enabled ?? true);
       setBgmEnabled(clip.bgm_enabled ?? true);
       setMemeStickersEnabled(clip.meme_stickers_enabled ?? true);
+      setOverlays(clip.overlays || []);
+      setSelectedOverlayId((clip.overlays && clip.overlays[0]?.id) || null);
       setBgmTrack(clip.bgm_track || "");
       setUseAiCover(clip.use_ai_cover ?? true);
       setCoverFrameSec(clip.peak_moment_sec != null ? String(clip.peak_moment_sec) : "");
@@ -226,6 +251,12 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
         if (res.active_track) setDefaultBgmTrack(res.active_track);
       })
       .catch(() => {});
+    api
+      .getOverlays()
+      .then((res) => {
+        setOverlayAssets(res.assets || []);
+      })
+      .catch(() => {});
     closeBtnRef.current?.focus();
     return () => stopBgmPreview();
   }, []);
@@ -236,6 +267,8 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     const transcriptChanged =
       JSON.stringify(transcript.map((t) => t.text)) !==
       JSON.stringify((clip.transcript || []).map((t) => t.text));
+    const overlaysChanged =
+      JSON.stringify(overlays) !== JSON.stringify(clip.overlays || []);
     return (
       Math.abs(Number(startSec) - clip.start_sec) > 0.05 ||
       Math.abs(Number(endSec) - serverEnd) > 0.05 ||
@@ -249,7 +282,8 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       bgmEnabled !== (clip.bgm_enabled ?? true) ||
       memeStickersEnabled !== (clip.meme_stickers_enabled ?? true) ||
       (bgmTrack.trim() || null) !== (clip.bgm_track || null) ||
-      transcriptChanged
+      transcriptChanged ||
+      overlaysChanged
     );
   }, [
     clip,
@@ -267,6 +301,7 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     memeStickersEnabled,
     bgmTrack,
     transcript,
+    overlays,
   ]);
 
   const metadataDirty = useMemo(() => {
@@ -346,10 +381,140 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     reaction_zoom_enabled: reactionZoomEnabled,
     bgm_enabled: bgmEnabled,
     meme_stickers_enabled: memeStickersEnabled,
+    overlays,
     bgm_track: bgmTrack.trim() || null,
     use_ai_cover: useAiCover,
     transcript,
   });
+
+  const selectedOverlay = useMemo(
+    () => overlays.find((o) => o.id === selectedOverlayId) || null,
+    [overlays, selectedOverlayId]
+  );
+
+  const updateOverlay = (id: string, patch: Partial<VideoOverlayItem>) => {
+    setOverlays((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+  };
+
+  const removeOverlay = (id: string) => {
+    setOverlays((prev) => {
+      const next = prev.filter((o) => o.id !== id);
+      if (selectedOverlayId === id) {
+        setSelectedOverlayId(next[0]?.id || null);
+      }
+      return next;
+    });
+  };
+
+  const addImageOverlay = (asset: OverlayAssetItem) => {
+    const id = `ov_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const item: VideoOverlayItem = {
+      id,
+      kind: "image",
+      label: asset.label || asset.filename,
+      asset_filename: asset.filename,
+      text: "",
+      x: 0.72,
+      y: 0.04,
+      scale: 0.22,
+      opacity: 0.9,
+      start_sec: null,
+      end_sec: null,
+      color: "#FFFFFF",
+      enabled: true,
+    };
+    setOverlays((prev) => [...prev, item]);
+    setSelectedOverlayId(id);
+    setShowOverlayPreview(true);
+  };
+
+  const addTextWatermark = () => {
+    const id = `ov_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const item: VideoOverlayItem = {
+      id,
+      kind: "text",
+      label: "Copyright Watermark",
+      asset_filename: null,
+      text: "© @paradox.kasif",
+      x: 0.04,
+      y: 0.04,
+      scale: 0.16,
+      opacity: 0.85,
+      start_sec: null,
+      end_sec: null,
+      color: "#FFFFFF",
+      enabled: true,
+    };
+    setOverlays((prev) => [...prev, item]);
+    setSelectedOverlayId(id);
+    setShowOverlayPreview(true);
+  };
+
+  const handleUploadOverlayImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setBusy("upload_overlay");
+    try {
+      const res = await api.uploadOverlayAsset(f);
+      setOverlayAssets(res.assets || []);
+      addImageOverlay(res.asset);
+      notify(`Uploaded "${res.asset.label}" and placed on clip preview.`);
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+      if (overlayUploadRef.current) overlayUploadRef.current.value = "";
+    }
+  };
+
+  const handleSaveAsDefaultOverlays = async () => {
+    setBusy("default_overlays");
+    try {
+      const res = await api.saveDefaultOverlays(overlays);
+      notify(
+        res.count > 0
+          ? `Saved ${res.count} default brand overlay(s) — future clips will include them automatically.`
+          : "Cleared default brand overlays for future clips."
+      );
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleOverlayPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    ov: VideoOverlayItem
+  ) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelectedOverlayId(ov.id);
+    dragStateRef.current = {
+      id: ov.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: ov.x,
+      origY: ov.y,
+    };
+  };
+
+  const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    const stage = previewStageRef.current;
+    if (!st || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dx = (e.clientX - st.startClientX) / rect.width;
+    const dy = (e.clientY - st.startClientY) / rect.height;
+    const nextX = Math.max(0, Math.min(0.92, Number((st.origX + dx).toFixed(3))));
+    const nextY = Math.max(0, Math.min(0.92, Number((st.origY + dy).toFixed(3))));
+    updateOverlay(st.id, { x: nextX, y: nextY });
+  };
+
+  const handleOverlayPointerUp = () => {
+    dragStateRef.current = null;
+  };
 
   const getPlayheadSourceSec = (): number | null => {
     const vid = videoRef.current;
@@ -685,7 +850,10 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
         <div className="p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
           {/* Left: Sticky 9:16 Video Preview */}
           <div className="lg:col-span-5 flex flex-col items-center gap-4 lg:sticky lg:top-20 lg:self-start">
-            <div className="w-full max-w-[300px] aspect-[9/16] bg-black rounded-2xl overflow-hidden border border-slate-700 shadow-xl relative flex items-center justify-center">
+            <div
+              ref={previewStageRef}
+              className="w-full max-w-[300px] aspect-[9/16] bg-black rounded-2xl overflow-hidden border border-slate-700 shadow-xl relative flex items-center justify-center"
+            >
               {clip.rendered_path ? (
                 <video
                   ref={videoRef}
@@ -702,7 +870,78 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                     : "No rendered 9:16 video yet"}
                 </div>
               )}
+
+              {/* Live Draggable Brand Logo / Copyright Preview Stage */}
+              {showOverlayPreview && overlays.some((o) => o.enabled) && (
+                <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+                  {overlays
+                    .filter((o) => o.enabled)
+                    .map((ov) => {
+                      const isSel = ov.id === selectedOverlayId;
+                      return (
+                        <div
+                          key={ov.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Drag overlay ${ov.label || ov.text || "asset"}`}
+                          onPointerDown={(e) => handleOverlayPointerDown(e, ov)}
+                          onPointerMove={handleOverlayPointerMove}
+                          onPointerUp={handleOverlayPointerUp}
+                          onPointerCancel={handleOverlayPointerUp}
+                          style={{
+                            left: `${ov.x * 100}%`,
+                            top: `${ov.y * 100}%`,
+                            width: ov.kind === "image" ? `${ov.scale * 100}%` : "auto",
+                            opacity: ov.opacity,
+                            touchAction: "none",
+                          }}
+                          className={`absolute pointer-events-auto cursor-grab active:cursor-grabbing rounded transition-shadow ${
+                            isSel
+                              ? "ring-2 ring-cyan-400 shadow-lg"
+                              : "hover:ring-1 hover:ring-white/60"
+                          }`}
+                        >
+                          {ov.kind === "image" && ov.asset_filename ? (
+                            <img
+                              src={`/api/settings/overlays/file/${encodeURIComponent(ov.asset_filename)}`}
+                              alt={ov.label || "Overlay"}
+                              draggable={false}
+                              className="w-full h-auto block pointer-events-none"
+                            />
+                          ) : (
+                            <span
+                              style={{
+                                color: ov.color || "#FFFFFF",
+                                fontSize: `${Math.max(10, Math.round(7 + ov.scale * 34))}px`,
+                                textShadow: "0 1px 3px rgba(0,0,0,0.92)",
+                              }}
+                              className="font-bold whitespace-nowrap px-1 leading-tight block"
+                            >
+                              {ov.text || "© Watermark"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
+
+            {overlays.length > 0 && (
+              <div className="w-full max-w-[300px] flex items-center justify-between text-xs text-slate-300">
+                <span className="inline-flex items-center gap-1">
+                  <Move className="w-3.5 h-3.5 text-cyan-300" />
+                  Drag overlays directly on preview
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowOverlayPreview((v) => !v)}
+                  className="text-cyan-300 hover:underline font-medium"
+                >
+                  {showOverlayPreview ? "Hide guides" : "Show guides"}
+                </button>
+              </div>
+            )}
 
             {/* Download Options: Edited 9:16 + Raw (Full & Trimmed) */}
             <div className="w-full max-w-[300px] space-y-2">
@@ -1060,6 +1299,334 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                             )}
                           </button>
                         </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Manual Brand Logos, Custom Images & Copyright Overlays */}
+                  <div className="pt-4 border-t border-slate-800 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-cyan-300" />
+                          Manual Assets, Brand Logo &amp; Copyright ({overlays.length})
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Drop your logo, custom image, or copyright text onto the video, drag it
+                          on the preview, then click Save &amp; Re-Render.
+                        </p>
+                      </div>
+                      <input
+                        ref={overlayUploadRef}
+                        type="file"
+                        accept=".png,.webp,.jpg,.jpeg"
+                        onChange={handleUploadOverlayImage}
+                        className="hidden"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => overlayUploadRef.current?.click()}
+                        disabled={busy === "upload_overlay"}
+                        className="studio-btn-secondary text-xs py-1.5 px-3"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-cyan-300" />
+                        {busy === "upload_overlay" ? "Uploading..." : "Upload Logo / Image"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={addTextWatermark}
+                        className="studio-btn-secondary text-xs py-1.5 px-3"
+                      >
+                        <Type className="w-3.5 h-3.5 text-amber-300" />
+                        Add Copyright / Text
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveAsDefaultOverlays}
+                        disabled={busy === "default_overlays"}
+                        className="studio-btn-secondary text-xs py-1.5 px-3"
+                      >
+                        <Save className="w-3.5 h-3.5 text-emerald-400" />
+                        {busy === "default_overlays" ? "Saving..." : "Set as Default for New Clips"}
+                      </button>
+                    </div>
+
+                    {/* Saved Reusable Brand Assets Library */}
+                    {overlayAssets.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-xs text-slate-400">
+                          Saved Brand Assets (click to add to this clip):
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {overlayAssets.map((asset) => (
+                            <button
+                              key={asset.filename}
+                              type="button"
+                              onClick={() => addImageOverlay(asset)}
+                              className="px-2 py-1.5 rounded-lg bg-obsidian-950 border border-slate-800 hover:border-cyan-400/70 transition inline-flex items-center gap-2 text-xs text-slate-200"
+                            >
+                              <img
+                                src={asset.url}
+                                alt={asset.label}
+                                className="w-6 h-6 object-contain rounded bg-obsidian-800"
+                              />
+                              <span className="max-w-[110px] truncate">{asset.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Active Overlays on This Clip */}
+                    {overlays.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {overlays.map((ov) => {
+                            const active = ov.id === selectedOverlayId;
+                            return (
+                              <div
+                                key={ov.id}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs ${
+                                  active
+                                    ? "bg-obsidian-800 border-cyan-400 text-white"
+                                    : "bg-obsidian-950 border-slate-800 text-slate-300"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOverlayId(ov.id)}
+                                  className="inline-flex items-center gap-1.5 font-medium max-w-[140px] truncate"
+                                >
+                                  {ov.kind === "image" ? (
+                                    <ImageIcon className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                                  ) : (
+                                    <Type className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                  )}
+                                  <span className="truncate">
+                                    {ov.kind === "text" ? ov.text || "Text" : ov.label || "Image"}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateOverlay(ov.id, { enabled: !ov.enabled })}
+                                  aria-label={ov.enabled ? "Hide overlay" : "Show overlay"}
+                                  className="p-0.5 text-slate-400 hover:text-white"
+                                >
+                                  {ov.enabled ? (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeOverlay(ov.id)}
+                                  aria-label="Remove overlay"
+                                  className="p-0.5 text-slate-400 hover:text-red-300"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {selectedOverlay && (
+                          <div className="p-3 rounded-xl bg-obsidian-950/90 border border-slate-800 space-y-3">
+                            {selectedOverlay.kind === "text" && (
+                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                                <div className="sm:col-span-3">
+                                  <label
+                                    htmlFor="ov-text-input"
+                                    className="text-xs text-slate-300 block mb-1"
+                                  >
+                                    Copyright / Watermark Text
+                                  </label>
+                                  <input
+                                    id="ov-text-input"
+                                    value={selectedOverlay.text}
+                                    onChange={(e) =>
+                                      updateOverlay(selectedOverlay.id, {
+                                        text: e.target.value,
+                                        label: e.target.value.slice(0, 28) || "Text",
+                                      })
+                                    }
+                                    placeholder="© @paradox.kasif"
+                                    className="studio-input text-xs py-1.5"
+                                  />
+                                </div>
+                                <div>
+                                  <label
+                                    htmlFor="ov-color-input"
+                                    className="text-xs text-slate-300 block mb-1"
+                                  >
+                                    Color
+                                  </label>
+                                  <input
+                                    id="ov-color-input"
+                                    type="color"
+                                    value={selectedOverlay.color || "#FFFFFF"}
+                                    onChange={(e) =>
+                                      updateOverlay(selectedOverlay.id, { color: e.target.value })
+                                    }
+                                    className="w-full h-8 rounded bg-obsidian-900 border border-slate-700 cursor-pointer"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Quick Position Snap Presets */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="text-slate-400 mr-1">Snap:</span>
+                              {[
+                                { label: "Top-Left", x: 0.04, y: 0.03 },
+                                {
+                                  label: "Top-Right",
+                                  x: Math.max(0.05, Number((0.96 - selectedOverlay.scale).toFixed(2))),
+                                  y: 0.03,
+                                },
+                                { label: "Center", x: 0.36, y: 0.44 },
+                                { label: "Bottom-Left", x: 0.04, y: 0.86 },
+                                {
+                                  label: "Bottom-Right",
+                                  x: Math.max(0.05, Number((0.96 - selectedOverlay.scale).toFixed(2))),
+                                  y: 0.86,
+                                },
+                              ].map((pos) => (
+                                <button
+                                  key={pos.label}
+                                  type="button"
+                                  onClick={() =>
+                                    updateOverlay(selectedOverlay.id, { x: pos.x, y: pos.y })
+                                  }
+                                  className="px-2 py-1 rounded bg-obsidian-800 hover:bg-obsidian-700 text-slate-200 transition"
+                                >
+                                  {pos.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            {/* Size & Opacity */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label
+                                  htmlFor="ov-scale-range"
+                                  className="text-xs text-slate-300 block mb-1 tabular"
+                                >
+                                  Size: {Math.round(selectedOverlay.scale * 100)}%
+                                </label>
+                                <input
+                                  id="ov-scale-range"
+                                  type="range"
+                                  min={0.06}
+                                  max={0.65}
+                                  step={0.01}
+                                  value={selectedOverlay.scale}
+                                  onChange={(e) =>
+                                    updateOverlay(selectedOverlay.id, {
+                                      scale: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-cyan-400"
+                                />
+                              </div>
+                              <div>
+                                <label
+                                  htmlFor="ov-opacity-range"
+                                  className="text-xs text-slate-300 block mb-1 tabular"
+                                >
+                                  Opacity: {Math.round(selectedOverlay.opacity * 100)}%
+                                </label>
+                                <input
+                                  id="ov-opacity-range"
+                                  type="range"
+                                  min={0.15}
+                                  max={1.0}
+                                  step={0.05}
+                                  value={selectedOverlay.opacity}
+                                  onChange={(e) =>
+                                    updateOverlay(selectedOverlay.id, {
+                                      opacity: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-cyan-400"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Timing Controls (Full Clip or Custom Start/End Window) */}
+                            <div className="flex flex-wrap items-center gap-3 text-xs pt-1 border-t border-slate-800/80">
+                              <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={
+                                    selectedOverlay.start_sec == null &&
+                                    selectedOverlay.end_sec == null
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      updateOverlay(selectedOverlay.id, {
+                                        start_sec: null,
+                                        end_sec: null,
+                                      });
+                                    } else {
+                                      const clipLen = Math.max(2, Number(endSec) - Number(startSec));
+                                      updateOverlay(selectedOverlay.id, {
+                                        start_sec: 0,
+                                        end_sec: Number(Math.min(clipLen, 4).toFixed(1)),
+                                      });
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 accent-crimson-500"
+                                />
+                                Show for entire clip
+                              </label>
+                              {(selectedOverlay.start_sec != null ||
+                                selectedOverlay.end_sec != null) && (
+                                <div className="flex items-center gap-2">
+                                  <label htmlFor="ov-start-sec" className="text-slate-400">
+                                    From (s)
+                                  </label>
+                                  <input
+                                    id="ov-start-sec"
+                                    type="number"
+                                    min={0}
+                                    step={0.5}
+                                    value={selectedOverlay.start_sec ?? 0}
+                                    onChange={(e) =>
+                                      updateOverlay(selectedOverlay.id, {
+                                        start_sec: Math.max(0, Number(e.target.value) || 0),
+                                      })
+                                    }
+                                    className="studio-input font-mono text-xs py-1 w-20 tabular"
+                                  />
+                                  <label htmlFor="ov-end-sec" className="text-slate-400">
+                                    To (s)
+                                  </label>
+                                  <input
+                                    id="ov-end-sec"
+                                    type="number"
+                                    min={0.5}
+                                    step={0.5}
+                                    value={
+                                      selectedOverlay.end_sec ??
+                                      Math.max(1, Number((endSec - startSec).toFixed(1)))
+                                    }
+                                    onChange={(e) =>
+                                      updateOverlay(selectedOverlay.id, {
+                                        end_sec: Math.max(0.5, Number(e.target.value) || 1),
+                                      })
+                                    }
+                                    className="studio-input font-mono text-xs py-1 w-20 tabular"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

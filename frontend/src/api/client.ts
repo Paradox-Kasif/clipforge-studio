@@ -7,11 +7,13 @@ import type {
   LiveStatus,
   LocalRecordingFile,
   MicrophoneDevice,
+  OverlayAssetItem,
   ScanJobRecord,
   ScheduledPostRecord,
   ScheduleResponse,
   SettingsPayload,
   ThumbnailStyleOption,
+  VideoOverlayItem,
   VoiceStatus,
 } from "../types";
 
@@ -299,6 +301,36 @@ export const api = {
       body: fd,
     });
   },
+
+  // Custom Brand Logos & Video Overlays
+  getOverlays: () =>
+    req<{ assets: OverlayAssetItem[]; default_overlays: VideoOverlayItem[] }>(
+      "/api/settings/overlays"
+    ),
+  uploadOverlayAsset: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ asset: OverlayAssetItem; assets: OverlayAssetItem[] }>(
+      "/api/settings/overlays/upload",
+      {
+        method: "POST",
+        body: fd,
+      }
+    );
+  },
+  deleteOverlayAsset: (filename: string) =>
+    req<{ deleted: boolean; filename: string; assets: OverlayAssetItem[] }>(
+      `/api/settings/overlays/file/${encodeURIComponent(filename)}`,
+      { method: "DELETE" }
+    ),
+  saveDefaultOverlays: (overlays: VideoOverlayItem[]) =>
+    req<{ default_overlays: VideoOverlayItem[]; count: number }>(
+      "/api/settings/overlays/defaults",
+      {
+        method: "PUT",
+        body: JSON.stringify({ overlays }),
+      }
+    ),
 
   // Discord Webhook
   testDiscordWebhook: (webhook_url?: string) =>

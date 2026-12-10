@@ -86,6 +86,24 @@ class CaptionSegment(BaseModel):
     words: list[CaptionWord] = Field(default_factory=list)
 
 
+class VideoOverlayItem(BaseModel):
+    """Custom brand logo, image, or copyright text overlay placed on a 9:16 clip."""
+
+    id: str = Field(min_length=1, max_length=64)
+    kind: Literal["image", "text"] = "image"
+    label: str = ""
+    asset_filename: str | None = None
+    text: str = ""
+    x: float = Field(default=0.05, ge=0.0, le=0.95)
+    y: float = Field(default=0.04, ge=0.0, le=0.95)
+    scale: float = Field(default=0.22, ge=0.05, le=0.75)
+    opacity: float = Field(default=0.88, ge=0.1, le=1.0)
+    start_sec: float | None = Field(default=None, ge=0.0)
+    end_sec: float | None = Field(default=None, ge=0.0)
+    color: str = "#FFFFFF"
+    enabled: bool = True
+
+
 ClipStatus = Literal[
     "captured",
     "analyzing",
@@ -139,6 +157,7 @@ class ClipRecord(BaseModel):
     bgm_enabled: bool = True
     bgm_track: str | None = None
     meme_stickers_enabled: bool = True
+    overlays: list[VideoOverlayItem] = Field(default_factory=list)
     transcript: list[CaptionSegment] = Field(default_factory=list)
     layout_preset_id: int | None = None
     ai_cover_path: str | None = None
@@ -170,6 +189,7 @@ class ClipUpdateRequest(BaseModel):
     bgm_enabled: bool | None = None
     bgm_track: str | None = None
     meme_stickers_enabled: bool | None = None
+    overlays: list[VideoOverlayItem] | None = None
     use_ai_cover: bool | None = None
     transcript: list[CaptionSegment] | None = None
     layout_preset_id: int | None = None

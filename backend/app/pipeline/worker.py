@@ -20,6 +20,7 @@ from ..ws_manager import EventHub
 from .bgm_engine import resolve_bgm_path
 from .captions import generate_ass_subtitles, transcribe_with_faster_whisper
 from .meme_stickers import plan_meme_stickers
+from .overlays import prepare_video_overlays
 from .gemini_analyzer import analyze_valorant_clip, transcribe_clip_with_gemini
 from .hype_audio import detect_audio_hype_peaks
 from .intro_sfx import ensure_intro_sfx_wav
@@ -387,6 +388,21 @@ class PipelineWorker:
                 logger.warning("Cat meme sticker planning skipped for clip #%d: %s", clip_id, exc)
                 meme_stickers = []
 
+        # Custom manual brand logos, images, and copyright watermarks
+        prepared_overlays: list = []
+        overlay_tmp_dir = TEMP_DIR / f"overlays_clip_{clip_id}"
+        if clip.overlays:
+            try:
+                shutil.rmtree(overlay_tmp_dir, ignore_errors=True)
+                prepared_overlays = prepare_video_overlays(
+                    clip.overlays,
+                    clip_duration_sec=max(0.5, clip.end_sec - clip.start_sec),
+                    out_dir=overlay_tmp_dir,
+                )
+            except Exception as exc:
+                logger.warning("Custom overlays skipped for clip #%d: %s", clip_id, exc)
+                prepared_overlays = []
+
         try:
             render_vertical_clip(
                 raw_path,
@@ -401,6 +417,7 @@ class PipelineWorker:
                 bgm_path=bgm_file,
                 bgm_volume=settings.bgm_volume,
                 meme_stickers=meme_stickers,
+                custom_overlays=prepared_overlays,
                 preferred_encoder=settings.preferred_encoder,
                 output_fps=settings.output_fps,
                 game_safe_priority=settings.game_safe_priority,
@@ -408,6 +425,7 @@ class PipelineWorker:
             )
         finally:
             shutil.rmtree(sticker_tmp_dir, ignore_errors=True)
+            shutil.rmtree(overlay_tmp_dir, ignore_errors=True)
 
         # Stage 4: Thumbnail (+ Optional Auto AI 9:16 Cover)
         thumb_path = THUMBS_DIR / f"clip_{clip_id}.jpg"

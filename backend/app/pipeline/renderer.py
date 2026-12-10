@@ -11,6 +11,7 @@ from typing import Callable, Sequence
 
 from ..models import LayoutPreset, NormalizedRect
 from .meme_stickers import StickerPlacement
+from .overlays import PreparedOverlay
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,7 @@ def build_filter_complex(
     intro_effect_style: str = "zoom_flash",
     reaction_peak_rel_sec: float | None = None,
     meme_stickers: Sequence[tuple[int, StickerPlacement]] = (),
+    custom_overlays: Sequence[tuple[int, PreparedOverlay]] = (),
 ) -> tuple[str, str]:
     """
     Construct the FFmpeg filter_complex graph mapping a 16:9 stream frame into 1080x1920.
@@ -290,11 +292,27 @@ def build_filter_complex(
     # Burn in ASS animated captions (cwd is set to ass_path.parent so filename has no colons)
     if ass_filename:
         safe_name = ass_filename.replace("'", r"\'")
-        filters.append(f"[{current_label}]ass='{safe_name}',format=yuv420p[vout]")
-        current_label = "vout"
-    else:
-        filters.append(f"[{current_label}]format=yuv420p[vout]")
-        current_label = "vout"
+        filters.append(f"[{current_label}]ass='{safe_name}'[with_ass]")
+        current_label = "with_ass"
+
+    # Burn in manual brand logos, images, and copyright watermarks ON TOP of captions
+    for m, (input_idx, ov) in enumerate(custom_overlays):
+        filters.append(f"[{input_idx}:v]format=rgba[ov{m}]")
+        if ov.start is not None or ov.end is not None:
+            s_t = ov.start if ov.start is not None else 0.0
+            if ov.end is not None:
+                enable_clause = f":enable='between(t,{s_t:.3f},{ov.end:.3f})'"
+            else:
+                enable_clause = f":enable='gte(t,{s_t:.3f})'"
+        else:
+            enable_clause = ""
+        filters.append(
+            f"[{current_label}][ov{m}]overlay=x={ov.x}:y={ov.y}:eof_action=repeat{enable_clause}[with_ov{m}]"
+        )
+        current_label = f"with_ov{m}"
+
+    filters.append(f"[{current_label}]format=yuv420p[vout]")
+    current_label = "vout"
 
     return ";".join(filters), current_label
 
@@ -313,6 +331,7 @@ def render_vertical_clip(
     bgm_path: str | Path | None = None,
     bgm_volume: float = 0.18,
     meme_stickers: Sequence[StickerPlacement] = (),
+    custom_overlays: Sequence[PreparedOverlay] = (),
     preferred_encoder: str = "h264_nvenc",
     output_fps: int = 60,
     game_safe_priority: bool = True,
@@ -371,6 +390,11 @@ def render_vertical_clip(
         if st.path.exists() and st.start < trim_duration:
             sticker_inputs.append((next_input_idx, st))
             next_input_idx += 1
+    overlay_inputs: list[tuple[int, PreparedOverlay]] = []
+    for ov in custom_overlays:
+        if ov.path.exists() and (ov.start is None or ov.start < trim_duration):
+            overlay_inputs.append((next_input_idx, ov))
+            next_input_idx += 1
 
     filter_complex, v_label = build_filter_complex(
         preset,
@@ -380,6 +404,7 @@ def render_vertical_clip(
         intro_effect_style=intro_effect_style,
         reaction_peak_rel_sec=valid_reaction_sec,
         meme_stickers=sticker_inputs,
+        custom_overlays=overlay_inputs,
     )
 
     # Build audio graph supporting: main clip audio + intro SFX + sidechain auto-ducked BGM
@@ -479,6 +504,8 @@ def render_vertical_clip(
                 ["-loop", "1", "-framerate", "30", "-t", f"{max(0.3, st.end - st.start):.3f}",
                  "-i", str(st.path.resolve())]
             )
+        for _idx, ov in overlay_inputs:
+            cmd.extend(["-i", str(ov.path.resolve())])
 
         cmd.extend(
             [

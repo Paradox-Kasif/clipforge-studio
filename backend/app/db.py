@@ -22,6 +22,7 @@ from .models import (
     ScanCandidate,
     ScanJobRecord,
     ScheduledPostRecord,
+    VideoOverlayItem,
 )
 
 
@@ -178,6 +179,7 @@ class Database:
                 "bgm_enabled": "INTEGER",
                 "bgm_track": "TEXT",
                 "meme_stickers_enabled": "INTEGER",
+                "overlays_json": "TEXT NOT NULL DEFAULT '[]'",
             }
             for col_name, col_def in v2_clip_cols.items():
                 if col_name not in existing_cols:
@@ -460,6 +462,14 @@ class Database:
             CaptionSegment(**seg) for seg in json.loads(row["transcript_json"] or "[]")
         ]
         cols = set(row.keys())
+        overlays_list: list[VideoOverlayItem] = []
+        if "overlays_json" in cols and row["overlays_json"]:
+            try:
+                overlays_list = [
+                    VideoOverlayItem(**ov) for ov in json.loads(row["overlays_json"] or "[]")
+                ]
+            except Exception:
+                overlays_list = []
 
         def _bool_col(name: str, default_val: bool) -> bool:
             if name in cols and row[name] is not None:
@@ -515,6 +525,7 @@ class Database:
                 "meme_stickers_enabled",
                 settings.meme_stickers_enabled if settings else True,
             ),
+            overlays=overlays_list,
             transcript=transcript_list,
             layout_preset_id=row["layout_preset_id"],
             ai_cover_path=row["ai_cover_path"] if "ai_cover_path" in cols else None,
@@ -550,6 +561,14 @@ class Database:
         if layout_preset_id is None:
             layout_preset_id = self.get_default_preset().id
         defaults = self.get_effective_settings()
+        default_overlays_str = "[]"
+        try:
+            raw_ov = json.loads(defaults.default_overlays_json or "[]")
+            if isinstance(raw_ov, list):
+                valid_ov = [VideoOverlayItem(**item).model_dump() for item in raw_ov]
+                default_overlays_str = json.dumps(valid_ov)
+        except Exception:
+            default_overlays_str = "[]"
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
@@ -558,8 +577,8 @@ class Database:
                     duration_sec, start_sec, end_sec, hype_score, event_type,
                     title, captions_enabled, intro_effect_enabled, intro_sfx_enabled,
                     hook_banner_enabled, reaction_zoom_enabled, bgm_enabled, bgm_track,
-                    meme_stickers_enabled, layout_preset_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'captured', 5, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    meme_stickers_enabled, overlays_json, layout_preset_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'captured', 5, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trigger_source,
@@ -580,6 +599,7 @@ class Database:
                     int(defaults.bgm_enabled and defaults.bgm_track != "none"),
                     None,
                     int(defaults.meme_stickers_enabled),
+                    default_overlays_str,
                     layout_preset_id,
                     now,
                     now,
@@ -636,6 +656,12 @@ class Database:
             "reaction_zoom_enabled": ("reaction_zoom_enabled", lambda v: int(bool(v))),
             "bgm_enabled": ("bgm_enabled", lambda v: int(bool(v))),
             "meme_stickers_enabled": ("meme_stickers_enabled", lambda v: int(bool(v))),
+            "overlays": (
+                "overlays_json",
+                lambda v: json.dumps(
+                    [ov.model_dump() if isinstance(ov, VideoOverlayItem) else ov for ov in v]
+                ),
+            ),
             "bgm_track": ("bgm_track", lambda v: (v.strip() or None) if isinstance(v, str) else v),
             "use_ai_cover": ("use_ai_cover", lambda v: int(bool(v))),
         }
