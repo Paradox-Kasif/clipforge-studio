@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import Settings
+from ..config import NO_WINDOW_FLAGS, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +102,7 @@ class CloudflareTunnelHelper:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                creationflags=NO_WINDOW_FLAGS,
             )
             url_pat = re.compile(r"(https://[a-zA-Z0-9-]+\.trycloudflare\.com)")
             deadline = time.monotonic() + timeout_sec

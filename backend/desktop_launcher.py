@@ -25,7 +25,30 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from app.config import APP_ROOT, BUNDLE_ROOT, DATA_DIR, ensure_data_dirs  # noqa: E402
+from app.config import APP_ROOT, BUNDLE_ROOT, DATA_DIR, NO_WINDOW_FLAGS, ensure_data_dirs  # noqa: E402
+
+
+_SUBPROCESS_PATCHED = False
+
+
+def _patch_windows_subprocess_no_window() -> None:
+    """Ensure NO child console tool (ffmpeg, ffprobe, yt-dlp, cloudflared) ever flashes a cmd window."""
+    global _SUBPROCESS_PATCHED
+    if _SUBPROCESS_PATCHED or sys.platform != "win32" or not NO_WINDOW_FLAGS:
+        return
+    _SUBPROCESS_PATCHED = True
+    orig_init = subprocess.Popen.__init__
+    skip_mask = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10) | getattr(
+        subprocess, "DETACHED_PROCESS", 0x08
+    )
+
+    def _silent_popen_init(self, *args, **kwargs):
+        flags = kwargs.get("creationflags", 0)
+        if not (flags & skip_mask):
+            kwargs["creationflags"] = flags | NO_WINDOW_FLAGS
+        return orig_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _silent_popen_init  # type: ignore[method-assign]
 
 
 def _setup_logging() -> Path:
@@ -124,6 +147,7 @@ def main() -> None:
     parser.add_argument("--no-tray", action="store_true")
     args = parser.parse_args()
 
+    _patch_windows_subprocess_no_window()
     ensure_data_dirs()
     _setup_logging()
     logger = logging.getLogger("clipforge.desktop")

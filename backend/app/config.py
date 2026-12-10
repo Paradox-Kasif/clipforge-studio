@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Prevent black console/cmd windows from flashing when spawning ffmpeg/ffprobe/cloudflared on Windows
+NO_WINDOW_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LOW_PRIORITY_NO_WINDOW_FLAGS: int = NO_WINDOW_FLAGS | getattr(
+    subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
+)
 
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))

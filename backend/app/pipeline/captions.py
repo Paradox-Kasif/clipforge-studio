@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from ..config import LOW_PRIORITY_NO_WINDOW_FLAGS
 from ..models import CaptionSegment, CaptionStyle, CaptionWord
 
 logger = logging.getLogger(__name__)
@@ -102,12 +103,11 @@ def decode_audio_window_ffmpeg(
             "pipe:1",
         ]
     )
-    creationflags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     res = subprocess.run(
         cmd,
         capture_output=True,
         check=True,
-        creationflags=creationflags,
+        creationflags=LOW_PRIORITY_NO_WINDOW_FLAGS,
     )
     if not res.stdout:
         return np.zeros(0, dtype=np.float32)

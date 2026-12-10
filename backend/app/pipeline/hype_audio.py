@@ -8,6 +8,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..config import LOW_PRIORITY_NO_WINDOW_FLAGS
+
 
 @dataclass
 class AudioPeak:
@@ -55,12 +57,11 @@ def detect_audio_hype_peaks(
         "pipe:1",
     ]
 
-    creationflags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        creationflags=creationflags,
+        creationflags=LOW_PRIORITY_NO_WINDOW_FLAGS,
     )
 
     samples_per_bucket = int(sample_rate * bucket_sec)

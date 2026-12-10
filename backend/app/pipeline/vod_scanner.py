@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from ..config import RAW_CLIPS_DIR, TEMP_DIR
+from ..config import LOW_PRIORITY_NO_WINDOW_FLAGS, RAW_CLIPS_DIR, TEMP_DIR
 from ..db import Database
 from ..models import ScanCandidate, ScanJobRecord, VodScanRequest
 from ..ws_manager import EventHub
@@ -58,8 +58,9 @@ def slice_media_segment(
         "+faststart",
         str(output_path),
     ]
-    creationflags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-    subprocess.run(cmd, check=True, capture_output=True, creationflags=creationflags)
+    subprocess.run(
+        cmd, check=True, capture_output=True, creationflags=LOW_PRIORITY_NO_WINDOW_FLAGS
+    )
     return output_path
 
 

@@ -6,7 +6,7 @@
 
 ## Install (All-in-One Windows Desktop App)
 
-Download the latest **`ClipForgeStudio-Setup-1.2.0.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
+Download the latest **`ClipForgeStudio-Setup-1.2.1.exe`** from the [**GitHub Releases**](https://github.com/Paradox-Kasif/clipforge-studio/releases) page and run it.
 
 Everything is pre-bundled inside the installer — **no Python, Node.js, FFmpeg, or Cloudflared setup required**:
 - Standalone Windows desktop app (`ClipForgeStudio.exe`) with System Tray controls

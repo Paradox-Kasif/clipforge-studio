@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import subprocess
@@ -9,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from ..config import LOW_PRIORITY_NO_WINDOW_FLAGS, NO_WINDOW_FLAGS
 from ..models import LayoutPreset, NormalizedRect
 from .meme_stickers import StickerPlacement
 from .overlays import PreparedOverlay
@@ -59,7 +61,9 @@ def probe_media(media_path: str | Path) -> MediaInfo:
         "json",
         str(media_path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    res = subprocess.run(
+        cmd, capture_output=True, text=True, check=True, creationflags=NO_WINDOW_FLAGS
+    )
     data = json.loads(res.stdout)
 
     video_stream = None
@@ -93,14 +97,16 @@ def probe_media(media_path: str | Path) -> MediaInfo:
     )
 
 
+@functools.lru_cache(maxsize=8)
 def detect_available_encoder(preferred: str = "h264_nvenc") -> str:
-    """Return preferred encoder if available in FFmpeg, otherwise fallback to libx264."""
+    """Return preferred encoder if available in FFmpeg (cached once), else fallback to libx264."""
     try:
         res = subprocess.run(
             ["ffmpeg", "-hide_banner", "-encoders"],
             capture_output=True,
             text=True,
             check=True,
+            creationflags=NO_WINDOW_FLAGS,
         )
         if preferred in res.stdout:
             return preferred
@@ -581,9 +587,9 @@ def render_vertical_clip(
         cmd.extend(["-movflags", "+faststart", "-progress", "pipe:1", str(output_path)])
 
         creationflags = (
-            getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+            LOW_PRIORITY_NO_WINDOW_FLAGS
             if game_safe_priority
-            else 0
+            else NO_WINDOW_FLAGS
         )
 
         proc = subprocess.Popen(
@@ -647,7 +653,7 @@ def extract_thumbnail(
         "3",
         str(thumb_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, creationflags=NO_WINDOW_FLAGS)
     return thumb_path
 
 
@@ -693,7 +699,7 @@ def extract_analysis_proxy(
             str(proxy_path),
         ]
     )
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, creationflags=NO_WINDOW_FLAGS)
     return proxy_path
 
 
@@ -762,5 +768,5 @@ def generate_synthetic_valorant_clip(output_path: str | Path, duration_sec: floa
         "128k",
         str(output_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, creationflags=NO_WINDOW_FLAGS)
     return output_path

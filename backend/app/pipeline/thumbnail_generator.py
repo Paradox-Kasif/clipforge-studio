@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..config import NO_WINDOW_FLAGS
 from ..models import LayoutPreset
 from .hype_audio import detect_audio_hype_peaks
 from .renderer import _rect_to_pixels, probe_media
@@ -77,6 +78,7 @@ def _save_as_jpeg(raw_bytes: bytes, output_path: Path) -> Path:
             ],
             check=True,
             capture_output=True,
+            creationflags=NO_WINDOW_FLAGS,
         )
     finally:
         tmp_in.unlink(missing_ok=True)
@@ -112,6 +114,7 @@ def crop_facecam_from_image(
             ],
             check=True,
             capture_output=True,
+            creationflags=NO_WINDOW_FLAGS,
         )
         return output_facecam_path if output_facecam_path.exists() else None
     except Exception as exc:
@@ -151,6 +154,7 @@ def crop_gameplay_from_image(
             ],
             check=True,
             capture_output=True,
+            creationflags=NO_WINDOW_FLAGS,
         )
         return output_gameplay_path if output_gameplay_path.exists() else source_image
     except Exception as exc:
@@ -237,6 +241,7 @@ def extract_clip_reference_frames(
         ],
         check=True,
         capture_output=True,
+        creationflags=NO_WINDOW_FLAGS,
     )
 
     if crop_gameplay_only:
@@ -516,5 +521,5 @@ def generate_fallback_stylized_cover(
         "2",
         str(output_path),
     ]
-    subprocess.run(cmd, cwd=cwd, check=True, capture_output=True)
+    subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, creationflags=NO_WINDOW_FLAGS)
     return output_path
