@@ -31,6 +31,7 @@ from ..pipeline.thumbnail_generator import (
     generate_ai_thumbnail,
     refine_ai_thumbnail,
     resolve_significant_moment_sec,
+    save_uploaded_9x16_cover,
 )
 from ..pipeline.vod_scanner import slice_media_segment
 from ..publishers.discord_webhook import send_discord_clip_drop
@@ -539,6 +540,65 @@ def generate_clip_ai_cover(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         shutil.rmtree(ref_dir, ignore_errors=True)
+
+
+@router.post("/{clip_id}/upload-cover")
+async def upload_clip_custom_cover(
+    clip_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    fit_mode: str = Query(default="cover"),
+) -> dict[str, Any]:
+    """Upload a custom 9:16 cover image (PNG/JPG/WebP) for a clip and auto-attach on publish."""
+    ctx = _ctx(request)
+    clip = ctx.db.get_clip(clip_id)
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    ext = Path(file.filename or "cover.jpg").suffix.lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported image format. Upload a .png, .jpg, .jpeg, or .webp image.",
+        )
+
+    raw_bytes = await file.read()
+    mode = "contain_blur" if fit_mode == "contain_blur" else "cover"
+    out_cover = THUMBS_DIR / f"clip_{clip_id}_ai_cover.jpg"
+    try:
+        save_uploaded_9x16_cover(raw_bytes, out_cover, fit_mode=mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    updated = ctx.db.update_clip(
+        clip_id,
+        ai_cover_path=str(out_cover),
+        cover_interaction_id=None,
+        use_ai_cover=True,
+    )
+    assert updated is not None
+    ctx.hub.publish_sync("clip_updated", updated.model_dump())
+    return updated.model_dump()
+
+
+@router.delete("/{clip_id}/cover")
+def remove_clip_cover(clip_id: int, request: Request) -> dict[str, Any]:
+    """Remove a clip's custom or AI-generated 9:16 cover image."""
+    ctx = _ctx(request)
+    clip = ctx.db.get_clip(clip_id)
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    if clip.ai_cover_path:
+        Path(clip.ai_cover_path).unlink(missing_ok=True)
+    updated = ctx.db.update_clip(
+        clip_id,
+        ai_cover_path=None,
+        cover_interaction_id=None,
+        use_ai_cover=False,
+    )
+    assert updated is not None
+    ctx.hub.publish_sync("clip_updated", updated.model_dump())
+    return updated.model_dump()
 
 
 @router.post("/{clip_id}/refine-cover")

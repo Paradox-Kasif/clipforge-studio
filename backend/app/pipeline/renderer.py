@@ -20,6 +20,34 @@ logger = logging.getLogger(__name__)
 TARGET_WIDTH = 1080
 TARGET_HEIGHT = 1920
 
+INTRO_TRANSITIONS: list[dict[str, str]] = [
+    {"id": "none", "label": "None (Direct Cut)", "description": "No opening visual transition."},
+    {"id": "zoom_flash", "label": "Punch Zoom + Impact Flash (0.45s)", "description": "Fast punch-in zoom with crisp brightness flash."},
+    {"id": "zoom_punch", "label": "Smooth Punch Zoom In (0.45s)", "description": "Elastic zoom-in without flash."},
+    {"id": "flash_pop", "label": "Impact Flash Pop (0.28s)", "description": "Quick high-contrast impact flash."},
+    {"id": "zoom_out_drop", "label": "Zoom-Out Slam (0.42s)", "description": "Starts zoomed in 1.38x and slams back to full frame."},
+    {"id": "fade_black", "label": "Cinematic Fade from Black (0.55s)", "description": "Clean fade-in from obsidian black."},
+    {"id": "fade_white", "label": "Flashbang Fade from White (0.45s)", "description": "Valorant flashbang white-out into gameplay."},
+    {"id": "blur_snap", "label": "Focus Blur Snap-In (0.45s)", "description": "Starts softly blurred and snaps razor-sharp."},
+    {"id": "glitch_rgb", "label": "RGB Glitch Split (0.38s)", "description": "Chromatic RGB split glitch cut into the play."},
+    {"id": "slide_up", "label": "Slide Up Reveal (0.40s)", "description": "Snappy upward frame slide entrance."},
+    {"id": "whip_pan_left", "label": "Whip Pan Horizontal (0.35s)", "description": "Fast esports horizontal whip-in."},
+    {"id": "cinema_bars", "label": "Cinema Letterbox Open (0.55s)", "description": "Top & bottom letterbox bars retract open."},
+]
+
+OUTRO_TRANSITIONS: list[dict[str, str]] = [
+    {"id": "none", "label": "None (Direct Cut)", "description": "End clip cleanly with no outro transition."},
+    {"id": "fade_black", "label": "Cinematic Fade to Black (0.65s)", "description": "Smooth fade to black at the end of the clip."},
+    {"id": "fade_white", "label": "Flash Out to White (0.45s)", "description": "Quick flashbang white-out finish."},
+    {"id": "zoom_fade_black", "label": "Zoom-In + Fade to Black (0.70s)", "description": "Subtle push-in zoom while fading to black."},
+    {"id": "blur_fade", "label": "Cinematic Blur & Fade Out (0.75s)", "description": "Dreamy focus blur into a dark fade-out."},
+    {"id": "glitch_out", "label": "RGB Glitch Cut-Out (0.45s)", "description": "Chromatic RGB split glitch into black cut."},
+    {"id": "cinema_bars_close", "label": "Cinema Letterbox Close (0.60s)", "description": "Letterbox bars close in with a clean fade."},
+]
+
+VALID_INTRO_TRANSITIONS = {t["id"] for t in INTRO_TRANSITIONS}
+VALID_OUTRO_TRANSITIONS = {t["id"] for t in OUTRO_TRANSITIONS}
+
 
 @dataclass
 class MediaInfo:
@@ -97,6 +125,30 @@ def probe_media(media_path: str | Path) -> MediaInfo:
     )
 
 
+def probe_audio_duration(audio_path: str | Path, default_sec: float = 3.0) -> float:
+    """Inspect duration (seconds) of an audio file using ffprobe."""
+    try:
+        cmd = [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(audio_path),
+        ]
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, check=True, creationflags=NO_WINDOW_FLAGS
+        )
+        val = float((res.stdout or "").strip())
+        if val > 0.05:
+            return round(val, 3)
+    except Exception:
+        pass
+    return default_sec
+
+
 @functools.lru_cache(maxsize=8)
 def detect_available_encoder(preferred: str = "h264_nvenc") -> str:
     """Return preferred encoder if available in FFmpeg (cached once), else fallback to libx264."""
@@ -140,6 +192,8 @@ def build_filter_complex(
     *,
     ass_filename: str | None = None,
     intro_effect_style: str = "zoom_flash",
+    outro_effect_style: str = "none",
+    clip_duration_sec: float | None = None,
     reaction_peak_rel_sec: float | None = None,
     meme_stickers: Sequence[tuple[int, StickerPlacement]] = (),
     custom_overlays: Sequence[tuple[int, PreparedOverlay]] = (),
@@ -240,8 +294,9 @@ def build_filter_complex(
         filters.append(f"[{current_label}][kf]overlay=W-w-24:{killfeed_y_default}[with_kf]")
         current_label = "with_kf"
 
-    # Optional Attention-Grabbing Intro Effect (first 0.45s smooth punch-zoom + impact flash)
-    if intro_effect_style in {"zoom_flash", "zoom_punch"}:
+    # Optional Attention-Grabbing Intro Transition
+    intro_style = (intro_effect_style or "none").strip()
+    if intro_style in {"zoom_flash", "zoom_punch"}:
         filters.append(
             f"[{current_label}]"
             f"scale=w='max({TARGET_WIDTH},ceil({TARGET_WIDTH}*(1+0.26*pow(max(0,1-t/0.45),2))/2)*2)':"
@@ -251,7 +306,7 @@ def build_filter_complex(
         )
         current_label = "intro_z"
 
-    if intro_effect_style in {"zoom_flash", "flash_pop"}:
+    if intro_style in {"zoom_flash", "flash_pop"}:
         filters.append(
             f"[{current_label}]"
             f"eq=brightness='0.22*pow(max(0,1-t/0.22),2)':"
@@ -259,6 +314,72 @@ def build_filter_complex(
             f"[intro_fx]"
         )
         current_label = "intro_fx"
+    elif intro_style == "zoom_out_drop":
+        filters.append(
+            f"[{current_label}]"
+            f"scale=w='max({TARGET_WIDTH},ceil({TARGET_WIDTH}*(1+0.38*pow(max(0,1-t/0.42),3))/2)*2)':"
+            f"h='max({TARGET_HEIGHT},ceil({TARGET_HEIGHT}*(1+0.38*pow(max(0,1-t/0.42),3))/2)*2)':eval=frame,"
+            f"crop={TARGET_WIDTH}:{TARGET_HEIGHT}:(iw-{TARGET_WIDTH})/2:(ih-{TARGET_HEIGHT})/2,"
+            f"eq=brightness='0.14*pow(max(0,1-t/0.18),2)':eval=frame"
+            f"[intro_zd]"
+        )
+        current_label = "intro_zd"
+    elif intro_style == "fade_black":
+        filters.append(f"[{current_label}]fade=t=in:st=0:d=0.55[intro_fb]")
+        current_label = "intro_fb"
+    elif intro_style == "fade_white":
+        filters.append(f"[{current_label}]fade=t=in:st=0:d=0.45:color=white[intro_fw]")
+        current_label = "intro_fw"
+    elif intro_style == "blur_snap":
+        filters.append(f"[{current_label}]split=2[bs_sharp][bs_src]")
+        filters.append(
+            "[bs_src]gblur=sigma=20:enable='lt(t,0.48)',format=rgba,"
+            "fade=t=out:st=0:d=0.45:alpha=1[bs_blur]"
+        )
+        filters.append(
+            "[bs_sharp][bs_blur]overlay=0:0:shortest=1:enable='lt(t,0.48)'[intro_blur]"
+        )
+        current_label = "intro_blur"
+    elif intro_style == "glitch_rgb":
+        filters.append(
+            f"[{current_label}]format=rgba,"
+            f"rgbashift=rh=22:bh=-22:rv=-6:bv=6:enable='lt(t,0.20)',"
+            f"rgbashift=rh=-16:bh=16:rv=5:bv=-5:enable='between(t,0.20,0.38)',"
+            f"format=yuv420p,"
+            f"eq=contrast='1+0.22*lt(t,0.38)':saturation='1+0.30*lt(t,0.38)':eval=frame[intro_gl]"
+        )
+        current_label = "intro_gl"
+    elif intro_style == "slide_up":
+        filters.append(f"[{current_label}]split=2[su_fg][su_bg_src]")
+        filters.append(
+            "[su_bg_src]drawbox=x=0:y=0:w=iw:h=ih:color=0x07090E:t=fill:enable='lt(t,0.42)'[su_bg]"
+        )
+        filters.append(
+            "[su_bg][su_fg]overlay=x=0:y='if(lt(t,0.40),H*pow(1-t/0.40,3),0)':enable='lt(t,0.42)'[intro_su]"
+        )
+        current_label = "intro_su"
+    elif intro_style == "whip_pan_left":
+        filters.append(f"[{current_label}]split=2[wp_fg][wp_bg_src]")
+        filters.append(
+            "[wp_bg_src]drawbox=x=0:y=0:w=iw:h=ih:color=0x07090E:t=fill:enable='lt(t,0.38)'[wp_bg]"
+        )
+        filters.append(
+            "[wp_bg][wp_fg]overlay=x='if(lt(t,0.35),W*pow(1-t/0.35,3),0)':y=0:enable='lt(t,0.38)'[intro_wp]"
+        )
+        current_label = "intro_wp"
+    elif intro_style == "cinema_bars":
+        bar_h = 460
+        filters.append(f"color=c=black:s={TARGET_WIDTH}x{bar_h}:d=0.60[cb_top]")
+        filters.append(f"color=c=black:s={TARGET_WIDTH}x{bar_h}:d=0.60[cb_bot]")
+        filters.append(
+            f"[{current_label}][cb_top]overlay=x=0:y='-({bar_h})*pow(min(1,t/0.55),1.6)':"
+            f"eof_action=pass:enable='lt(t,0.55)'[cb_mid]"
+        )
+        filters.append(
+            f"[cb_mid][cb_bot]overlay=x=0:y='{TARGET_HEIGHT - bar_h}+({bar_h})*pow(min(1,t/0.55),1.6)':"
+            f"eof_action=pass:enable='lt(t,0.55)'[intro_cb]"
+        )
+        current_label = "intro_cb"
 
     # Emotion-matched cat meme stickers anchored right around the invoking caption word
     for n, (input_idx, st) in enumerate(meme_stickers):
@@ -317,6 +438,79 @@ def build_filter_complex(
         )
         current_label = f"with_ov{m}"
 
+    # Optional Outro Video Transition (applied cleanly across full frame near clip end)
+    outro_style = (outro_effect_style or "none").strip()
+    if outro_style != "none" and clip_duration_sec is not None and clip_duration_sec >= 1.0:
+        dur = float(clip_duration_sec)
+        if outro_style == "fade_black":
+            d_o = min(0.65, dur * 0.4)
+            st_o = max(0.0, dur - d_o)
+            filters.append(f"[{current_label}]fade=t=out:st={st_o:.3f}:d={d_o:.3f}[outro_fb]")
+            current_label = "outro_fb"
+        elif outro_style == "fade_white":
+            d_o = min(0.45, dur * 0.35)
+            st_o = max(0.0, dur - d_o)
+            filters.append(
+                f"[{current_label}]fade=t=out:st={st_o:.3f}:d={d_o:.3f}:color=white[outro_fw]"
+            )
+            current_label = "outro_fw"
+        elif outro_style == "zoom_fade_black":
+            d_o = min(0.70, dur * 0.4)
+            st_o = max(0.0, dur - d_o)
+            filters.append(
+                f"[{current_label}]"
+                f"scale=w='max({TARGET_WIDTH},ceil({TARGET_WIDTH}*(1+0.18*if(gte(t,{st_o:.3f}),pow(min(1,(t-{st_o:.3f})/{d_o:.3f}),2),0))/2)*2)':"
+                f"h='max({TARGET_HEIGHT},ceil({TARGET_HEIGHT}*(1+0.18*if(gte(t,{st_o:.3f}),pow(min(1,(t-{st_o:.3f})/{d_o:.3f}),2),0))/2)*2)':eval=frame,"
+                f"crop={TARGET_WIDTH}:{TARGET_HEIGHT}:(iw-{TARGET_WIDTH})/2:(ih-{TARGET_HEIGHT})/2,"
+                f"fade=t=out:st={st_o:.3f}:d={d_o:.3f}[outro_zfb]"
+            )
+            current_label = "outro_zfb"
+        elif outro_style == "blur_fade":
+            d_o = min(0.75, dur * 0.45)
+            st_o = max(0.0, dur - d_o)
+            d_fade = min(0.45, d_o * 0.7)
+            st_fade = max(0.0, dur - d_fade)
+            filters.append(f"[{current_label}]split=2[ob_sharp][ob_src]")
+            filters.append(
+                f"[ob_src]gblur=sigma=20:enable='gte(t,{st_o:.3f})',format=rgba,"
+                f"fade=t=in:st={st_o:.3f}:d={min(0.50, d_o):.3f}:alpha=1[ob_blur]"
+            )
+            filters.append(
+                f"[ob_sharp][ob_blur]overlay=0:0:shortest=1:enable='gte(t,{st_o:.3f})',"
+                f"fade=t=out:st={st_fade:.3f}:d={d_fade:.3f}[outro_bf]"
+            )
+            current_label = "outro_bf"
+        elif outro_style == "glitch_out":
+            d_o = min(0.45, dur * 0.35)
+            st_o = max(0.0, dur - d_o)
+            mid_o = max(st_o, dur - d_o * 0.5)
+            filters.append(
+                f"[{current_label}]format=rgba,"
+                f"rgbashift=rh=20:bh=-20:rv=-5:bv=5:enable='between(t,{st_o:.3f},{mid_o:.3f})',"
+                f"rgbashift=rh=-26:bh=26:rv=7:bv=-7:enable='gte(t,{mid_o:.3f})',"
+                f"format=yuv420p,fade=t=out:st={mid_o:.3f}:d={max(0.10, dur - mid_o):.3f}[outro_gl]"
+            )
+            current_label = "outro_gl"
+        elif outro_style == "cinema_bars_close":
+            bar_h = 480
+            d_o = min(0.60, dur * 0.4)
+            st_o = max(0.0, dur - d_o)
+            d_fade = min(0.25, d_o * 0.5)
+            filters.append(f"color=c=black:s={TARGET_WIDTH}x{bar_h}:d={dur + 0.2:.2f}[cbo_top]")
+            filters.append(f"color=c=black:s={TARGET_WIDTH}x{bar_h}:d={dur + 0.2:.2f}[cbo_bot]")
+            filters.append(
+                f"[{current_label}][cbo_top]overlay=x=0:"
+                f"y='-{bar_h}*(1-pow(min(1,max(0,(t-{st_o:.3f})/{d_o:.3f})),1.5))':"
+                f"shortest=1:enable='gte(t,{st_o:.3f})'[cbo_mid]"
+            )
+            filters.append(
+                f"[cbo_mid][cbo_bot]overlay=x=0:"
+                f"y='{TARGET_HEIGHT}-{bar_h}*pow(min(1,max(0,(t-{st_o:.3f})/{d_o:.3f})),1.5)':"
+                f"shortest=1:enable='gte(t,{st_o:.3f})',"
+                f"fade=t=out:st={max(0.0, dur - d_fade):.3f}:d={d_fade:.3f}[outro_cb]"
+            )
+            current_label = "outro_cb"
+
     filters.append(f"[{current_label}]format=yuv420p[vout]")
     current_label = "vout"
 
@@ -332,7 +526,13 @@ def render_vertical_clip(
     end_sec: float | None = None,
     ass_path: str | Path | None = None,
     intro_effect_style: str = "zoom_flash",
+    outro_effect_style: str = "none",
     intro_sfx_path: str | Path | None = None,
+    intro_audio_duration_sec: float = 3.5,
+    intro_audio_volume: float = 0.82,
+    outro_audio_path: str | Path | None = None,
+    outro_audio_duration_sec: float = 3.0,
+    outro_audio_volume: float = 0.68,
     reaction_peak_rel_sec: float | None = None,
     bgm_path: str | Path | None = None,
     bgm_volume: float = 0.18,
@@ -369,6 +569,11 @@ def render_vertical_clip(
         if intro_sfx_path and Path(intro_sfx_path).exists()
         else None
     )
+    outro_resolved = (
+        Path(outro_audio_path).resolve()
+        if outro_audio_path and Path(outro_audio_path).exists()
+        else None
+    )
     bgm_resolved = (
         Path(bgm_path).resolve()
         if bgm_path and Path(bgm_path).exists()
@@ -381,12 +586,16 @@ def render_vertical_clip(
         else None
     )
 
-    # Track extra input indices cleanly (0=main video, optional sfx, optional looped bgm, stickers)
+    # Track extra input indices cleanly (0=main video, optional intro, optional outro, optional bgm, stickers, overlays)
     next_input_idx = 1
     sfx_idx: int | None = None
+    outro_idx: int | None = None
     bgm_idx: int | None = None
     if sfx_resolved:
         sfx_idx = next_input_idx
+        next_input_idx += 1
+    if outro_resolved:
+        outro_idx = next_input_idx
         next_input_idx += 1
     if bgm_resolved:
         bgm_idx = next_input_idx
@@ -408,17 +617,69 @@ def render_vertical_clip(
         info.height,
         ass_filename=ass_filename,
         intro_effect_style=intro_effect_style,
+        outro_effect_style=outro_effect_style,
+        clip_duration_sec=trim_duration,
         reaction_peak_rel_sec=valid_reaction_sec,
         meme_stickers=sticker_inputs,
         custom_overlays=overlay_inputs,
     )
 
-    # Build audio graph supporting: main clip audio + intro SFX + sidechain auto-ducked BGM
+    # Build audio graph supporting: main clip audio + intro audio/music + outro music + auto-ducked BGM
     audio_map_label: str | None = None
     safe_bgm_vol = max(0.03, min(0.65, float(bgm_volume)))
+    safe_intro_vol = max(0.08, min(1.20, float(intro_audio_volume)))
+    safe_outro_vol = max(0.08, min(1.20, float(outro_audio_volume)))
     fade_out_st = max(0.0, trim_duration - 0.8)
 
-    if info.has_audio and (sfx_idx is not None or bgm_idx is not None):
+    def _build_intro_audio_chain(idx: int, label: str, pad_whole: bool = False) -> str:
+        assert sfx_resolved is not None
+        file_dur = probe_audio_duration(sfx_resolved, default_sec=1.0)
+        cap = min(trim_duration, max(0.3, float(intro_audio_duration_sec)))
+        chain = f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+        if file_dur > cap + 0.12:
+            fade_d = min(0.40, cap * 0.28)
+            chain += (
+                f"atrim=0:{cap:.3f},asetpts=PTS-STARTPTS,"
+                f"afade=t=out:st={max(0.0, cap - fade_d):.3f}:d={fade_d:.3f},"
+            )
+        else:
+            chain += f"atrim=0:{trim_duration:.3f},asetpts=PTS-STARTPTS,"
+        chain += f"volume={safe_intro_vol:.3f},"
+        if pad_whole:
+            chain += f"apad=whole_dur={trim_duration:.3f},atrim=0:{trim_duration:.3f}[{label}]"
+        else:
+            chain += f"apad[{label}]"
+        return chain
+
+    def _build_outro_audio_chain(idx: int, label: str, pad_whole: bool = False) -> str:
+        assert outro_resolved is not None
+        file_dur = probe_audio_duration(outro_resolved, default_sec=3.0)
+        actual_dur = min(
+            trim_duration,
+            max(0.5, float(outro_audio_duration_sec)),
+            max(0.5, file_dur),
+        )
+        delay_ms = int(round(max(0.0, trim_duration - actual_dur) * 1000))
+        fade_in_d = min(0.35, actual_dur * 0.25)
+        fade_out_d = min(0.45, actual_dur * 0.30)
+        fade_out_s = max(0.0, actual_dur - fade_out_d)
+        chain = (
+            f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+            f"atrim=0:{actual_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"volume={safe_outro_vol:.3f},"
+            f"afade=t=in:st=0:d={fade_in_d:.3f},"
+            f"afade=t=out:st={fade_out_s:.3f}:d={fade_out_d:.3f},"
+            f"adelay={delay_ms}|{delay_ms},"
+        )
+        if pad_whole:
+            chain += f"apad=whole_dur={trim_duration:.3f},atrim=0:{trim_duration:.3f}[{label}]"
+        else:
+            chain += f"apad[{label}]"
+        return chain
+
+    has_extra_audio = (sfx_idx is not None) or (outro_idx is not None) or (bgm_idx is not None)
+
+    if info.has_audio and has_extra_audio:
         audio_parts: list[str] = []
         mix_inputs: list[str] = []
 
@@ -446,10 +707,12 @@ def render_vertical_clip(
             mix_inputs.append("[main_mix]")
 
         if sfx_idx is not None:
-            audio_parts.append(
-                f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.88,apad[sfx_a]"
-            )
+            audio_parts.append(_build_intro_audio_chain(sfx_idx, "sfx_a", pad_whole=False))
             mix_inputs.append("[sfx_a]")
+
+        if outro_idx is not None:
+            audio_parts.append(_build_outro_audio_chain(outro_idx, "outro_a", pad_whole=False))
+            mix_inputs.append("[outro_a]")
 
         audio_parts.append(
             f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:"
@@ -457,7 +720,7 @@ def render_vertical_clip(
         )
         filter_complex += ";" + ";".join(audio_parts)
         audio_map_label = "[aout]"
-    elif (not info.has_audio) and (sfx_idx is not None or bgm_idx is not None):
+    elif (not info.has_audio) and has_extra_audio:
         audio_parts = []
         mix_inputs = []
         if bgm_idx is not None:
@@ -469,16 +732,20 @@ def render_vertical_clip(
             mix_inputs.append("[bgm_only]")
         if sfx_idx is not None:
             audio_parts.append(
-                f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"apad=whole_dur={trim_duration:.3f}[sfx_only]"
+                _build_intro_audio_chain(sfx_idx, "sfx_only", pad_whole=(len(mix_inputs) == 0))
             )
             mix_inputs.append("[sfx_only]")
+        if outro_idx is not None:
+            audio_parts.append(
+                _build_outro_audio_chain(outro_idx, "outro_only", pad_whole=(len(mix_inputs) == 0))
+            )
+            mix_inputs.append("[outro_only]")
         if len(mix_inputs) == 1:
             audio_parts.append(f"{mix_inputs[0]}alimiter=limit=0.95[aout]")
         else:
             audio_parts.append(
                 f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:"
-                "dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+                f"dropout_transition=0:normalize=0,atrim=0:{trim_duration:.3f},alimiter=limit=0.95[aout]"
             )
         filter_complex += ";" + ";".join(audio_parts)
         audio_map_label = "[aout]"
@@ -503,6 +770,8 @@ def render_vertical_clip(
         ]
         if sfx_resolved:
             cmd.extend(["-i", str(sfx_resolved)])
+        if outro_resolved:
+            cmd.extend(["-i", str(outro_resolved)])
         if bgm_resolved:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_resolved)])
         for _idx, st in sticker_inputs:

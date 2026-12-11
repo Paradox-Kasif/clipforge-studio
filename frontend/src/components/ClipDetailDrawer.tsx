@@ -36,6 +36,7 @@ import type {
   OverlayAssetItem,
   SettingsPayload,
   ThumbnailStyleOption,
+  TransitionOption,
   VideoOverlayItem,
 } from "../types";
 
@@ -128,9 +129,22 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   const [presetId, setPresetId] = useState<number>(
     clip.layout_preset_id || presets[0]?.id || 1
   );
+  const resolveInitialIntroStyle = (c: ClipRecord): string => {
+    if (c.intro_effect_style) return c.intro_effect_style;
+    if (c.intro_effect_enabled === false) return "none";
+    return "";
+  };
+  const resolveInitialIntroTrack = (c: ClipRecord): string => {
+    if (c.intro_sfx_track) return c.intro_sfx_track;
+    if (c.intro_sfx_enabled === false) return "none";
+    return "";
+  };
+
   const [captionsEnabled, setCaptionsEnabled] = useState(clip.captions_enabled);
-  const [introEffectEnabled, setIntroEffectEnabled] = useState(clip.intro_effect_enabled ?? true);
-  const [introSfxEnabled, setIntroSfxEnabled] = useState(clip.intro_sfx_enabled ?? true);
+  const [introEffectStyle, setIntroEffectStyle] = useState<string>(resolveInitialIntroStyle(clip));
+  const [outroEffectStyle, setOutroEffectStyle] = useState<string>(clip.outro_effect_style || "");
+  const [introSfxTrack, setIntroSfxTrack] = useState<string>(resolveInitialIntroTrack(clip));
+  const [outroAudioTrack, setOutroAudioTrack] = useState<string>(clip.outro_audio_track || "");
   const [hookBannerEnabled, setHookBannerEnabled] = useState(clip.hook_banner_enabled ?? true);
   const [reactionZoomEnabled, setReactionZoomEnabled] = useState(
     clip.reaction_zoom_enabled ?? true
@@ -147,8 +161,15 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   const [showOverlayPreview, setShowOverlayPreview] = useState(true);
   const [bgmTrack, setBgmTrack] = useState<string>(clip.bgm_track || "");
   const [bgmTracks, setBgmTracks] = useState<BgmTrackOption[]>([]);
+  const [introTracks, setIntroTracks] = useState<BgmTrackOption[]>([]);
+  const [outroTracks, setOutroTracks] = useState<BgmTrackOption[]>([]);
+  const [introTransitions, setIntroTransitions] = useState<TransitionOption[]>([]);
+  const [outroTransitions, setOutroTransitions] = useState<TransitionOption[]>([]);
   const [defaultBgmTrack, setDefaultBgmTrack] = useState<string>("phonk_pulse");
-  const [playingBgm, setPlayingBgm] = useState(false);
+  const [defaultIntroTrack, setDefaultIntroTrack] = useState<string>("esports_whoosh_pop");
+  const [defaultOutroTrack, setDefaultOutroTrack] = useState<string>("none");
+  const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
+  const [coverFitMode, setCoverFitMode] = useState<"cover" | "contain_blur">("cover");
 
   const [useAiCover, setUseAiCover] = useState(clip.use_ai_cover ?? true);
   const [coverStyle, setCoverStyle] = useState<ThumbnailStyleOption["id"]>("esports_crimson");
@@ -173,6 +194,9 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const overlayUploadRef = useRef<HTMLInputElement | null>(null);
+  const introAudioUploadRef = useRef<HTMLInputElement | null>(null);
+  const outroAudioUploadRef = useRef<HTMLInputElement | null>(null);
+  const customCoverUploadRef = useRef<HTMLInputElement | null>(null);
   const dragStateRef = useRef<{
     id: string;
     startClientX: number;
@@ -191,7 +215,7 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       bgmAudioRef.current.currentTime = 0;
       bgmAudioRef.current = null;
     }
-    setPlayingBgm(false);
+    setPlayingAudioKey(null);
   };
 
   // Sync full draft ONLY when switching to a different clip ID (prevents 3s poll from wiping edits)
@@ -207,8 +231,10 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       setEndSec(clip.end_sec || clip.duration_sec);
       setPresetId(clip.layout_preset_id || presets[0]?.id || 1);
       setCaptionsEnabled(clip.captions_enabled);
-      setIntroEffectEnabled(clip.intro_effect_enabled ?? true);
-      setIntroSfxEnabled(clip.intro_sfx_enabled ?? true);
+      setIntroEffectStyle(resolveInitialIntroStyle(clip));
+      setOutroEffectStyle(clip.outro_effect_style || "");
+      setIntroSfxTrack(resolveInitialIntroTrack(clip));
+      setOutroAudioTrack(clip.outro_audio_track || "");
       setHookBannerEnabled(clip.hook_banner_enabled ?? true);
       setReactionZoomEnabled(clip.reaction_zoom_enabled ?? true);
       setBgmEnabled(clip.bgm_enabled ?? true);
@@ -252,6 +278,27 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       })
       .catch(() => {});
     api
+      .listIntroAudio()
+      .then((res) => {
+        setIntroTracks(res.tracks || []);
+        if (res.active_track) setDefaultIntroTrack(res.active_track);
+      })
+      .catch(() => {});
+    api
+      .listOutroAudio()
+      .then((res) => {
+        setOutroTracks(res.tracks || []);
+        if (res.active_track) setDefaultOutroTrack(res.active_track);
+      })
+      .catch(() => {});
+    api
+      .listTransitions()
+      .then((res) => {
+        setIntroTransitions(res.intro || []);
+        setOutroTransitions(res.outro || []);
+      })
+      .catch(() => {});
+    api
       .getOverlays()
       .then((res) => {
         setOverlayAssets(res.assets || []);
@@ -264,6 +311,10 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
   const renderDirty = useMemo(() => {
     const serverEnd = clip.end_sec || clip.duration_sec;
     const serverPreset = clip.layout_preset_id || presets[0]?.id || 1;
+    const serverIntroStyle = resolveInitialIntroStyle(clip);
+    const serverOutroStyle = clip.outro_effect_style || "";
+    const serverIntroTrack = resolveInitialIntroTrack(clip);
+    const serverOutroTrack = clip.outro_audio_track || "";
     const transcriptChanged =
       JSON.stringify(transcript.map((t) => t.text)) !==
       JSON.stringify((clip.transcript || []).map((t) => t.text));
@@ -275,8 +326,10 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
       presetId !== serverPreset ||
       captionHook.trim() !== (clip.caption_hook || "").trim() ||
       captionsEnabled !== clip.captions_enabled ||
-      introEffectEnabled !== (clip.intro_effect_enabled ?? true) ||
-      introSfxEnabled !== (clip.intro_sfx_enabled ?? true) ||
+      introEffectStyle !== serverIntroStyle ||
+      outroEffectStyle !== serverOutroStyle ||
+      introSfxTrack !== serverIntroTrack ||
+      outroAudioTrack !== serverOutroTrack ||
       hookBannerEnabled !== (clip.hook_banner_enabled ?? true) ||
       reactionZoomEnabled !== (clip.reaction_zoom_enabled ?? true) ||
       bgmEnabled !== (clip.bgm_enabled ?? true) ||
@@ -293,8 +346,10 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     presetId,
     captionHook,
     captionsEnabled,
-    introEffectEnabled,
-    introSfxEnabled,
+    introEffectStyle,
+    outroEffectStyle,
+    introSfxTrack,
+    outroAudioTrack,
     hookBannerEnabled,
     reactionZoomEnabled,
     bgmEnabled,
@@ -337,29 +392,102 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [anyDirty, busy, confirmKind]);
 
-  const toggleBgmPreview = () => {
-    if (playingBgm) {
+  const toggleAudioPreview = (key: string, url: string) => {
+    if (playingAudioKey === key) {
       stopBgmPreview();
       return;
     }
+    stopBgmPreview();
+    const audio = new Audio(url);
+    audio.volume = 0.85;
+    audio.onended = () => setPlayingAudioKey((curr) => (curr === key ? null : curr));
+    audio.onerror = () => {
+      setPlayingAudioKey((curr) => (curr === key ? null : curr));
+      notify("Could not play audio preview.", "err");
+    };
+    bgmAudioRef.current = audio;
+    setPlayingAudioKey(key);
+    audio.play().catch((err) => {
+      setPlayingAudioKey(null);
+      notify(`Audio playback blocked: ${err.message}`, "err");
+    });
+  };
+
+  const toggleBgmPreview = () => {
     const targetTrack =
       bgmTrack.trim() ||
       (defaultBgmTrack && defaultBgmTrack !== "none" ? defaultBgmTrack : "phonk_pulse");
-    const audio = new Audio(
+    toggleAudioPreview(
+      `bgm:${targetTrack}`,
       `/api/settings/bgm/preview?track_id=${encodeURIComponent(targetTrack)}`
     );
-    audio.volume = 0.85;
-    audio.onended = () => setPlayingBgm(false);
-    audio.onerror = () => {
-      setPlayingBgm(false);
-      notify("Could not play background music preview.", "err");
-    };
-    bgmAudioRef.current = audio;
-    setPlayingBgm(true);
-    audio.play().catch((err) => {
-      setPlayingBgm(false);
-      notify(`Audio playback blocked: ${err.message}`, "err");
-    });
+  };
+
+  const handleUploadClipIntroAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setBusy("upload_intro");
+    try {
+      const res = await api.uploadIntroAudio(f);
+      setIntroTracks(res.tracks || []);
+      setIntroSfxTrack(res.track_id);
+      notify(`Uploaded custom intro audio "${f.name}" and selected for this clip.`);
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+      if (introAudioUploadRef.current) introAudioUploadRef.current.value = "";
+    }
+  };
+
+  const handleUploadClipOutroAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setBusy("upload_outro");
+    try {
+      const res = await api.uploadOutroAudio(f);
+      setOutroTracks(res.tracks || []);
+      setOutroAudioTrack(res.track_id);
+      notify(`Uploaded custom outro music "${f.name}" and selected for this clip.`);
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+      if (outroAudioUploadRef.current) outroAudioUploadRef.current.value = "";
+    }
+  };
+
+  const handleUploadCustomCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setBusy("cover_upload");
+    try {
+      const updated = await api.uploadClipCover(clip.id, f, coverFitMode);
+      onUpdated(updated);
+      setUseAiCover(true);
+      setCoverVersion(Date.now());
+      notify(`Uploaded custom 9:16 cover "${f.name}" (normalized to 1080×1920).`);
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+      if (customCoverUploadRef.current) customCoverUploadRef.current.value = "";
+    }
+  };
+
+  const handleRemoveCover = async () => {
+    setBusy("cover_remove");
+    try {
+      const updated = await api.removeClipCover(clip.id);
+      onUpdated(updated);
+      setUseAiCover(false);
+      setCoverVersion(Date.now());
+      notify("Removed 9:16 cover from clip.");
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+    }
   };
 
   const buildPatch = (): Partial<ClipRecord> => ({
@@ -375,8 +503,18 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
     end_sec: Number(endSec),
     layout_preset_id: presetId,
     captions_enabled: captionsEnabled,
-    intro_effect_enabled: introEffectEnabled,
-    intro_sfx_enabled: introSfxEnabled,
+    intro_effect_enabled: introEffectStyle !== "none",
+    intro_effect_style: introEffectStyle.trim() || null,
+    outro_effect_style: outroEffectStyle.trim() || null,
+    intro_sfx_enabled: introSfxTrack !== "none",
+    intro_sfx_track: introSfxTrack.trim() || null,
+    outro_audio_enabled:
+      outroAudioTrack === "none"
+        ? false
+        : outroAudioTrack.trim() !== ""
+        ? true
+        : clip.outro_audio_enabled ?? false,
+    outro_audio_track: outroAudioTrack.trim() || null,
     hook_banner_enabled: hookBannerEnabled,
     reaction_zoom_enabled: reactionZoomEnabled,
     bgm_enabled: bgmEnabled,
@@ -1231,18 +1369,6 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                         onChange={setHookBannerEnabled}
                       />
                       <SwitchTile
-                        label="Intro Zoom & Flash"
-                        sublabel="First 0.45s punch-zoom hook"
-                        checked={introEffectEnabled}
-                        onChange={setIntroEffectEnabled}
-                      />
-                      <SwitchTile
-                        label="Intro Sound Effect"
-                        sublabel="Opening whoosh / sub-bass pop"
-                        checked={introSfxEnabled}
-                        onChange={setIntroSfxEnabled}
-                      />
-                      <SwitchTile
                         label="Auto-Ducked BGM"
                         sublabel="Background beat under voice comms"
                         checked={bgmEnabled}
@@ -1254,6 +1380,228 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                         checked={captionsEnabled}
                         onChange={setCaptionsEnabled}
                       />
+                    </div>
+
+                    {/* Transitions & Intro/Outro Audio Dropdowns */}
+                    <div className="pt-2 space-y-3 border-t border-slate-800/80">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="clip-intro-trans"
+                            className="text-xs text-slate-300 block mb-1"
+                          >
+                            Intro Transition
+                          </label>
+                          <select
+                            id="clip-intro-trans"
+                            value={introEffectStyle}
+                            onChange={(e) => setIntroEffectStyle(e.target.value)}
+                            className="studio-input text-xs py-1.5"
+                          >
+                            <option value="">Use Default from Settings</option>
+                            {(introTransitions.length > 0
+                              ? introTransitions
+                              : [
+                                  { id: "none", label: "None (Direct Cut)", description: "" },
+                                  { id: "zoom_flash", label: "Punch Zoom + Impact Flash (0.45s)", description: "" },
+                                  { id: "zoom_punch", label: "Smooth Punch Zoom In (0.45s)", description: "" },
+                                  { id: "flash_pop", label: "Impact Flash Pop (0.28s)", description: "" },
+                                  { id: "zoom_out_drop", label: "Zoom-Out Slam (0.42s)", description: "" },
+                                  { id: "fade_black", label: "Cinematic Fade from Black (0.55s)", description: "" },
+                                  { id: "fade_white", label: "Flashbang Fade from White (0.45s)", description: "" },
+                                  { id: "blur_snap", label: "Focus Blur Snap-In (0.45s)", description: "" },
+                                  { id: "glitch_rgb", label: "RGB Glitch Split (0.38s)", description: "" },
+                                  { id: "slide_up", label: "Slide Up Reveal (0.40s)", description: "" },
+                                  { id: "whip_pan_left", label: "Whip Pan Horizontal (0.35s)", description: "" },
+                                  { id: "cinema_bars", label: "Cinema Letterbox Open (0.55s)", description: "" },
+                                ]
+                            ).map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="clip-outro-trans"
+                            className="text-xs text-slate-300 block mb-1"
+                          >
+                            Outro Transition
+                          </label>
+                          <select
+                            id="clip-outro-trans"
+                            value={outroEffectStyle}
+                            onChange={(e) => setOutroEffectStyle(e.target.value)}
+                            className="studio-input text-xs py-1.5"
+                          >
+                            <option value="">Use Default from Settings</option>
+                            {(outroTransitions.length > 0
+                              ? outroTransitions
+                              : [
+                                  { id: "none", label: "None (Direct Cut)", description: "" },
+                                  { id: "fade_black", label: "Cinematic Fade to Black (0.65s)", description: "" },
+                                  { id: "fade_white", label: "Flash Out to White (0.45s)", description: "" },
+                                  { id: "zoom_fade_black", label: "Zoom-In + Fade to Black (0.70s)", description: "" },
+                                  { id: "blur_fade", label: "Cinematic Blur & Fade Out (0.75s)", description: "" },
+                                  { id: "glitch_out", label: "RGB Glitch Cut-Out (0.45s)", description: "" },
+                                  { id: "cinema_bars_close", label: "Cinema Letterbox Close (0.60s)", description: "" },
+                                ]
+                            ).map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Intro Music / SFX Selector + Upload */}
+                      <div>
+                        <label
+                          htmlFor="clip-intro-audio"
+                          className="text-xs text-slate-300 block mb-1"
+                        >
+                          Intro Music / Sound Effect
+                        </label>
+                        <input
+                          ref={introAudioUploadRef}
+                          type="file"
+                          accept=".mp3,.wav,.m4a,.ogg"
+                          onChange={handleUploadClipIntroAudio}
+                          className="hidden"
+                        />
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <select
+                            id="clip-intro-audio"
+                            value={introSfxTrack}
+                            onChange={(e) => {
+                              stopBgmPreview();
+                              setIntroSfxTrack(e.target.value);
+                            }}
+                            className="studio-input text-xs py-1.5 w-full sm:flex-1 min-w-0"
+                          >
+                            <option value="">Use Default Intro from Settings</option>
+                            {introTracks.map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.label}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={(introSfxTrack || defaultIntroTrack) === "none"}
+                              onClick={() => {
+                                const target = introSfxTrack || defaultIntroTrack;
+                                if (target && target !== "none") {
+                                  toggleAudioPreview(
+                                    `intro:${target}`,
+                                    `/api/settings/audio/intro/preview?track_id=${encodeURIComponent(target)}`
+                                  );
+                                }
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition disabled:opacity-40 ${
+                                playingAudioKey?.startsWith("intro:")
+                                  ? "bg-crimson-500 text-white"
+                                  : "studio-btn-secondary"
+                              }`}
+                            >
+                              {playingAudioKey?.startsWith("intro:") ? (
+                                <>
+                                  <Square className="w-3.5 h-3.5 fill-current" /> Stop
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5" /> Listen
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy === "upload_intro"}
+                              onClick={() => introAudioUploadRef.current?.click()}
+                              className="studio-btn-secondary text-xs py-1.5 px-2.5 whitespace-nowrap"
+                            >
+                              <Upload className="w-3.5 h-3.5" /> Upload
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Outro Music Selector + Upload */}
+                      <div>
+                        <label
+                          htmlFor="clip-outro-audio"
+                          className="text-xs text-slate-300 block mb-1"
+                        >
+                          Outro Music / Closing Sting
+                        </label>
+                        <input
+                          ref={outroAudioUploadRef}
+                          type="file"
+                          accept=".mp3,.wav,.m4a,.ogg"
+                          onChange={handleUploadClipOutroAudio}
+                          className="hidden"
+                        />
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <select
+                            id="clip-outro-audio"
+                            value={outroAudioTrack}
+                            onChange={(e) => {
+                              stopBgmPreview();
+                              setOutroAudioTrack(e.target.value);
+                            }}
+                            className="studio-input text-xs py-1.5 w-full sm:flex-1 min-w-0"
+                          >
+                            <option value="">Use Default Outro from Settings</option>
+                            {outroTracks.map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.label}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={(outroAudioTrack || defaultOutroTrack) === "none"}
+                              onClick={() => {
+                                const target = outroAudioTrack || defaultOutroTrack;
+                                if (target && target !== "none") {
+                                  toggleAudioPreview(
+                                    `outro:${target}`,
+                                    `/api/settings/audio/outro/preview?track_id=${encodeURIComponent(target)}`
+                                  );
+                                }
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition disabled:opacity-40 ${
+                                playingAudioKey?.startsWith("outro:")
+                                  ? "bg-crimson-500 text-white"
+                                  : "studio-btn-secondary"
+                              }`}
+                            >
+                              {playingAudioKey?.startsWith("outro:") ? (
+                                <>
+                                  <Square className="w-3.5 h-3.5 fill-current" /> Stop
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5" /> Listen
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy === "upload_outro"}
+                              onClick={() => outroAudioUploadRef.current?.click()}
+                              className="studio-btn-secondary text-xs py-1.5 px-2.5 whitespace-nowrap"
+                            >
+                              <Upload className="w-3.5 h-3.5" /> Upload
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     {bgmEnabled && bgmTracks.length > 0 && (
@@ -1285,10 +1633,12 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                             type="button"
                             onClick={toggleBgmPreview}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition ${
-                              playingBgm ? "bg-crimson-500 text-white" : "studio-btn-secondary"
+                              playingAudioKey?.startsWith("bgm:")
+                                ? "bg-crimson-500 text-white"
+                                : "studio-btn-secondary"
                             }`}
                           >
-                            {playingBgm ? (
+                            {playingAudioKey?.startsWith("bgm:") ? (
                               <>
                                 <Square className="w-3.5 h-3.5 fill-current" /> Stop
                               </>
@@ -1732,20 +2082,71 @@ export const ClipDetailDrawer: React.FC<ClipDetailDrawerProps> = ({
                       )}
                     </div>
                     {clip.ai_cover_path && (
-                      <a
-                        href={`/api/clips/${clip.id}/ai-cover`}
-                        download={`clipforge_${clip.id}_cover.jpg`}
-                        className="text-xs text-cyan-300 hover:underline inline-flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download JPG
-                      </a>
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={`/api/clips/${clip.id}/ai-cover`}
+                          download={`clipforge_${clip.id}_cover.jpg`}
+                          className="text-xs text-cyan-300 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Download className="w-3.5 h-3.5" /> Download
+                        </a>
+                        <button
+                          type="button"
+                          onClick={handleRemoveCover}
+                          disabled={busy !== null}
+                          className="text-xs text-red-300 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Remove
+                        </button>
+                      </div>
                     )}
                   </div>
 
                   <div className="sm:col-span-8 space-y-3">
-                    <p className="text-xs text-slate-300">
-                      Clean 9:16 gameplay moment (no facecam, subtle blur on your kill/whiff + bold
-                      headline on top).
+                    {/* Upload Custom 9:16 Cover */}
+                    <div className="p-3 rounded-xl bg-obsidian-950/90 border border-slate-800 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-white">
+                            Upload Your Own 9:16 Cover
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            PNG, JPG, or WebP — auto-formatted to 1080×1920 for Reels &amp; Shorts.
+                          </div>
+                        </div>
+                        <input
+                          ref={customCoverUploadRef}
+                          type="file"
+                          accept=".png,.jpg,.jpeg,.webp"
+                          onChange={handleUploadCustomCover}
+                          className="hidden"
+                        />
+                      </div>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <select
+                          aria-label="Custom cover framing mode"
+                          value={coverFitMode}
+                          onChange={(e) => setCoverFitMode(e.target.value as "cover" | "contain_blur")}
+                          className="studio-input text-xs py-1.5 sm:flex-1"
+                        >
+                          <option value="cover">Fill 9:16 (Center-Crop Edge-to-Edge)</option>
+                          <option value="contain_blur">Fit Full Image + Blurred Backdrop</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => customCoverUploadRef.current?.click()}
+                          disabled={busy !== null}
+                          className="studio-btn-secondary text-xs py-1.5 px-3 border-cyan-500/40 text-cyan-200 hover:bg-cyan-950/40 whitespace-nowrap"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          {busy === "cover_upload" ? "Uploading..." : "Upload 9:16 Cover"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-300 pt-1">
+                      Or auto-generate a clean 9:16 gameplay cover (no facecam, subtle blur on your
+                      kill/whiff + bold headline on top).
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

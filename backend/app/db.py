@@ -173,7 +173,12 @@ class Database:
                 "use_ai_cover": "INTEGER NOT NULL DEFAULT 1",
                 "peak_moment_sec": "REAL",
                 "intro_effect_enabled": "INTEGER",
+                "intro_effect_style": "TEXT",
+                "outro_effect_style": "TEXT",
                 "intro_sfx_enabled": "INTEGER",
+                "intro_sfx_track": "TEXT",
+                "outro_audio_enabled": "INTEGER",
+                "outro_audio_track": "TEXT",
                 "hook_banner_enabled": "INTEGER",
                 "reaction_zoom_enabled": "INTEGER",
                 "bgm_enabled": "INTEGER",
@@ -504,10 +509,20 @@ class Database:
                 "intro_effect_enabled",
                 settings.intro_effect_enabled if settings else True,
             ),
+            intro_effect_style=row["intro_effect_style"] if "intro_effect_style" in cols else None,
+            outro_effect_style=row["outro_effect_style"] if "outro_effect_style" in cols else None,
             intro_sfx_enabled=_bool_col(
                 "intro_sfx_enabled",
                 settings.intro_sfx_enabled if settings else True,
             ),
+            intro_sfx_track=row["intro_sfx_track"] if "intro_sfx_track" in cols else None,
+            outro_audio_enabled=_bool_col(
+                "outro_audio_enabled",
+                (settings.outro_audio_enabled and settings.outro_audio_track != "none")
+                if settings
+                else False,
+            ),
+            outro_audio_track=row["outro_audio_track"] if "outro_audio_track" in cols else None,
             hook_banner_enabled=_bool_col(
                 "hook_banner_enabled",
                 settings.hook_banner_enabled if settings else True,
@@ -575,10 +590,12 @@ class Database:
                 INSERT INTO clips (
                     trigger_source, triggered_by, note, raw_path, status, progress,
                     duration_sec, start_sec, end_sec, hype_score, event_type,
-                    title, captions_enabled, intro_effect_enabled, intro_sfx_enabled,
+                    title, captions_enabled, intro_effect_enabled, intro_effect_style,
+                    outro_effect_style, intro_sfx_enabled, intro_sfx_track,
+                    outro_audio_enabled, outro_audio_track,
                     hook_banner_enabled, reaction_zoom_enabled, bgm_enabled, bgm_track,
                     meme_stickers_enabled, overlays_json, layout_preset_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'captured', 5, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, 'captured', 5, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trigger_source,
@@ -593,7 +610,12 @@ class Database:
                     title,
                     int(captions_enabled),
                     int(defaults.intro_effect_enabled and defaults.intro_effect_style != "none"),
+                    None,
+                    None,
                     int(defaults.intro_sfx_enabled and defaults.intro_sfx_preset != "none"),
+                    None,
+                    int(defaults.outro_audio_enabled and defaults.outro_audio_track != "none"),
+                    None,
                     int(defaults.hook_banner_enabled),
                     int(defaults.reaction_zoom_enabled),
                     int(defaults.bgm_enabled and defaults.bgm_track != "none"),
@@ -651,7 +673,12 @@ class Database:
             ),
             "captions_enabled": ("captions_enabled", lambda v: int(bool(v))),
             "intro_effect_enabled": ("intro_effect_enabled", lambda v: int(bool(v))),
+            "intro_effect_style": ("intro_effect_style", lambda v: (v.strip() or None) if isinstance(v, str) else v),
+            "outro_effect_style": ("outro_effect_style", lambda v: (v.strip() or None) if isinstance(v, str) else v),
             "intro_sfx_enabled": ("intro_sfx_enabled", lambda v: int(bool(v))),
+            "intro_sfx_track": ("intro_sfx_track", lambda v: (v.strip() or None) if isinstance(v, str) else v),
+            "outro_audio_enabled": ("outro_audio_enabled", lambda v: int(bool(v))),
+            "outro_audio_track": ("outro_audio_track", lambda v: (v.strip() or None) if isinstance(v, str) else v),
             "hook_banner_enabled": ("hook_banner_enabled", lambda v: int(bool(v))),
             "reaction_zoom_enabled": ("reaction_zoom_enabled", lambda v: int(bool(v))),
             "bgm_enabled": ("bgm_enabled", lambda v: int(bool(v))),

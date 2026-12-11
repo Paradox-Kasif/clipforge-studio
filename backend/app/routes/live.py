@@ -47,6 +47,12 @@ class VoiceSimBody(BaseModel):
     text: str = "Bro insane clutch, clip that!"
 
 
+class ReplayConfigBody(BaseModel):
+    replay_buffer_duration_sec: int | None = None
+    capture_duration_sec: int | None = None
+    apply_to_obs: bool = True
+
+
 @router.get("/status")
 def get_live_status(request: Request) -> dict[str, Any]:
     ctx = _ctx(request)
@@ -99,6 +105,43 @@ def stop_replay_buffer(request: Request) -> dict[str, Any]:
         status = ctx.coordinator.obs.stop_replay_buffer()
         ctx.hub.publish_sync("obs_status", status)
         return status
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/obs/replay/config")
+def configure_replay_buffer(body: ReplayConfigBody, request: Request) -> dict[str, Any]:
+    """Update OBS Replay Buffer duration (and/or clip capture seconds) and sync live with OBS."""
+    ctx = _ctx(request)
+    updates: dict[str, Any] = {}
+    if body.replay_buffer_duration_sec is not None:
+        updates["obs_replay_buffer_duration_sec"] = max(10, min(600, int(body.replay_buffer_duration_sec)))
+    if body.capture_duration_sec is not None:
+        updates["default_clip_duration_sec"] = max(5, min(300, int(body.capture_duration_sec)))
+
+    settings = ctx.db.update_settings(updates) if updates else ctx.db.get_effective_settings()
+    obs_sync: dict[str, Any] | None = None
+    if body.apply_to_obs and body.replay_buffer_duration_sec is not None:
+        obs_sync = ctx.coordinator.obs.set_replay_buffer_duration(
+            settings.obs_replay_buffer_duration_sec,
+            restart_if_active=True,
+        )
+        ctx.hub.publish_sync("obs_status", ctx.coordinator.obs.get_status())
+
+    return {
+        "replay_buffer_duration_sec": settings.obs_replay_buffer_duration_sec,
+        "capture_duration_sec": settings.default_clip_duration_sec,
+        "obs_sync": obs_sync,
+        "obs": ctx.coordinator.obs.get_status(),
+    }
+
+
+@router.post("/raw-replay-now")
+def trigger_raw_replay_now(request: Request) -> dict[str, Any]:
+    """Save the raw OBS Replay Buffer without triggering automated clipping or rendering."""
+    ctx = _ctx(request)
+    try:
+        return ctx.coordinator.trigger_raw_replay_save(triggered_by="Live Control Button")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

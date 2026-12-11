@@ -249,6 +249,11 @@ export default function App() {
           setStatus((prev) => (prev ? { ...prev, voice: msg.data } : prev));
         } else if (msg.type === "kick_chat_status") {
           setStatus((prev) => (prev ? { ...prev, kick_chat: msg.data } : prev));
+        } else if (msg.type === "raw_replay_saved") {
+          setStatus((prev) => (prev ? { ...prev, last_raw_replay: msg.data } : prev));
+          notify(
+            `Saved Raw OBS Replay (${msg.data.filename}, ${msg.data.size_mb} MB) — skipped auto-clipping.`
+          );
         }
       });
       ws.onopen = () => setWsConnected(true);

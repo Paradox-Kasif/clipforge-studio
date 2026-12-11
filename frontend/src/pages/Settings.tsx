@@ -21,12 +21,14 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { HotkeyRecorder } from "../components/HotkeyRecorder";
 import { StorageManagerPanel } from "../components/StorageManagerPanel";
 import type {
   BgmTrackOption,
   MicrophoneDevice,
   OverlayAssetItem,
   SettingsPayload,
+  TransitionOption,
   VideoOverlayItem,
 } from "../types";
 
@@ -41,11 +43,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
   const [data, setData] = useState<SettingsPayload | null>(null);
   const [form, setForm] = useState<Record<string, any>>({});
   const [bgmTracks, setBgmTracks] = useState<BgmTrackOption[]>([]);
+  const [introTracks, setIntroTracks] = useState<BgmTrackOption[]>([]);
+  const [outroTracks, setOutroTracks] = useState<BgmTrackOption[]>([]);
+  const [introTransitions, setIntroTransitions] = useState<TransitionOption[]>([]);
+  const [outroTransitions, setOutroTransitions] = useState<TransitionOption[]>([]);
   const [mics, setMics] = useState<MicrophoneDevice[]>([]);
   const [overlayAssets, setOverlayAssets] = useState<OverlayAssetItem[]>([]);
   const [defaultOverlays, setDefaultOverlays] = useState<VideoOverlayItem[]>([]);
   const [tab, setTab] = useState<SettingsTab>("obs");
   const [saving, setSaving] = useState(false);
+  const [syncingObsReplay, setSyncingObsReplay] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [igTestResult, setIgTestResult] = useState<string | null>(null);
   const [discordTestResult, setDiscordTestResult] = useState<string | null>(null);
@@ -53,6 +60,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
   const [confirmDisconnectYt, setConfirmDisconnectYt] = useState(false);
   const secretsRef = useRef<HTMLInputElement>(null);
   const bgmUploadRef = useRef<HTMLInputElement>(null);
+  const introUploadRef = useRef<HTMLInputElement>(null);
+  const outroUploadRef = useRef<HTMLInputElement>(null);
   const overlayAssetUploadRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -88,15 +97,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
 
   const load = async () => {
     try {
-      const [res, bgm, micList, ovData] = await Promise.all([
+      const [res, bgm, introRes, outroRes, transRes, micList, ovData] = await Promise.all([
         api.getSettings(),
         api.listBgmTracks(),
+        api.listIntroAudio().catch(() => ({ tracks: [], active_track: "esports_whoosh_pop" })),
+        api.listOutroAudio().catch(() => ({ tracks: [], active_track: "none" })),
+        api.listTransitions().catch(() => ({ intro: [], outro: [], active_intro: "zoom_flash", active_outro: "none" })),
         api.listVoiceDevices().catch(() => []),
         api.getOverlays().catch(() => ({ assets: [], default_overlays: [] })),
       ]);
       setData(res);
       setForm(res.settings);
       setBgmTracks((bgm.tracks || []).filter((t) => t.id !== "none"));
+      setIntroTracks(introRes.tracks || []);
+      setOutroTracks(outroRes.tracks || []);
+      setIntroTransitions(transRes.intro || []);
+      setOutroTransitions(transRes.outro || []);
       setMics(micList || []);
       setOverlayAssets(ovData.assets || []);
       setDefaultOverlays(ovData.default_overlays || []);
@@ -256,6 +272,91 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
     }
   };
 
+  const handleUploadIntroAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const res = await api.uploadIntroAudio(f);
+      setIntroTracks(res.tracks || []);
+      setField("intro_sfx_preset", res.track_id);
+      setField("intro_sfx_enabled", true);
+      notify(`Uploaded custom intro audio: ${f.name}`);
+      onSettingsSaved();
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      if (introUploadRef.current) introUploadRef.current.value = "";
+    }
+  };
+
+  const handleDeleteIntroAudio = async (trackId: string) => {
+    if (!trackId.startsWith("custom:")) return;
+    const fname = trackId.slice("custom:".length);
+    try {
+      stopPreview();
+      const res = await api.deleteIntroAudio(fname);
+      setIntroTracks(res.tracks || []);
+      if (form.intro_sfx_preset === trackId) {
+        setField("intro_sfx_preset", "esports_whoosh_pop");
+      }
+      notify("Deleted custom intro audio.");
+    } catch (err: any) {
+      notify(err.message, "err");
+    }
+  };
+
+  const handleUploadOutroAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const res = await api.uploadOutroAudio(f);
+      setOutroTracks(res.tracks || []);
+      setField("outro_audio_track", res.track_id);
+      setField("outro_audio_enabled", true);
+      notify(`Uploaded custom outro music: ${f.name}`);
+      onSettingsSaved();
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      if (outroUploadRef.current) outroUploadRef.current.value = "";
+    }
+  };
+
+  const handleDeleteOutroAudio = async (trackId: string) => {
+    if (!trackId.startsWith("custom:")) return;
+    const fname = trackId.slice("custom:".length);
+    try {
+      stopPreview();
+      const res = await api.deleteOutroAudio(fname);
+      setOutroTracks(res.tracks || []);
+      if (form.outro_audio_track === trackId) {
+        setField("outro_audio_track", "none");
+        setField("outro_audio_enabled", false);
+      }
+      notify("Deleted custom outro music.");
+    } catch (err: any) {
+      notify(err.message, "err");
+    }
+  };
+
+  const handleApplyReplayToObs = async () => {
+    setSyncingObsReplay(true);
+    try {
+      const res = await api.configureReplayBuffer({
+        replay_buffer_duration_sec: Number(form.obs_replay_buffer_duration_sec ?? 120),
+        capture_duration_sec: Number(form.default_clip_duration_sec ?? 45),
+        apply_to_obs: true,
+      });
+      notify(res.obs_sync?.message || "Saved replay buffer & capture durations.");
+      await load();
+      onSettingsSaved();
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setSyncingObsReplay(false);
+    }
+  };
+
   const handleTestDiscord = async () => {
     setDiscordTestResult(null);
     try {
@@ -301,12 +402,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
     { id: "storage", label: "Storage & Cleanup", icon: HardDrive },
   ];
 
-  const activeSfx =
-    form.intro_sfx_preset && form.intro_sfx_preset !== "none"
-      ? form.intro_sfx_preset
-      : "esports_whoosh_pop";
+  const activeIntroAudio = form.intro_sfx_enabled
+    ? form.intro_sfx_preset || "esports_whoosh_pop"
+    : "none";
+  const activeOutroAudio = form.outro_audio_enabled
+    ? form.outro_audio_track || "none"
+    : "none";
+  const activeIntroTransition = form.intro_effect_enabled
+    ? form.intro_effect_style || "zoom_flash"
+    : "none";
+  const activeOutroTransition = form.outro_effect_enabled
+    ? form.outro_effect_style || "none"
+    : "none";
   const activeBgm =
     form.bgm_track && form.bgm_track !== "none" ? form.bgm_track : "phonk_pulse";
+  const hotkeyConflict =
+    Boolean(form.hotkey_enabled) &&
+    Boolean(form.raw_replay_hotkey_enabled) &&
+    String(form.hotkey_combo || "").trim().toLowerCase() !== "" &&
+    String(form.hotkey_combo || "").trim().toLowerCase() ===
+      String(form.raw_replay_hotkey_combo || "").trim().toLowerCase();
 
   return (
     <div className="space-y-5">
@@ -452,6 +567,138 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                   placeholder="C:\Users\<YourName>\Videos"
                 />
               </div>
+
+              {/* Replay Buffer Duration & Clip Capture Seconds */}
+              <div className="pt-5 border-t border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">
+                      Replay Buffer Duration &amp; Clip Capture Window
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5 max-w-[68ch]">
+                      Choose how many seconds OBS keeps in RAM (full Raw Replay length) and how many
+                      trailing seconds ClipForge captures when an Auto-Clip trigger fires.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyReplayToObs}
+                    disabled={syncingObsReplay}
+                    className="studio-btn-secondary text-xs px-3 py-2 border-cyan-500/40 text-cyan-200 hover:bg-cyan-950/40 whitespace-nowrap"
+                  >
+                    {syncingObsReplay ? "Syncing to OBS..." : "Apply Duration to OBS Now"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-xl border border-slate-800 bg-obsidian-950/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="set-rb-dur" className="text-xs font-semibold text-white">
+                        OBS Replay Buffer Duration (seconds)
+                      </label>
+                      <span className="text-xs font-mono text-cyan-300 tabular">
+                        {Number(form.obs_replay_buffer_duration_sec ?? 120)}s
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[30, 60, 90, 120, 180, 300].map((sec) => {
+                        const active = Number(form.obs_replay_buffer_duration_sec ?? 120) === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => setField("obs_replay_buffer_duration_sec", sec)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition tabular ${
+                              active
+                                ? "bg-crimson-500 text-white"
+                                : "bg-obsidian-800 text-slate-300 hover:text-white hover:bg-obsidian-700"
+                            }`}
+                          >
+                            {sec >= 60 ? `${sec / 60}m (${sec}s)` : `${sec}s`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="set-rb-dur"
+                        type="number"
+                        min={10}
+                        max={600}
+                        step={5}
+                        value={form.obs_replay_buffer_duration_sec ?? 120}
+                        onChange={(e) =>
+                          setField(
+                            "obs_replay_buffer_duration_sec",
+                            Math.max(10, Math.min(600, Number(e.target.value) || 60))
+                          )
+                        }
+                        className="studio-input font-mono text-xs w-28 tabular"
+                      />
+                      <span className="text-xs text-slate-400">
+                        Custom length (10–600s). Saved in full by the Raw Replay hotkey.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-800 bg-obsidian-950/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="set-capture-dur" className="text-xs font-semibold text-white">
+                        Auto-Clip Capture Length (seconds)
+                      </label>
+                      <span className="text-xs font-mono text-amber-300 tabular">
+                        Last {Number(form.default_clip_duration_sec ?? 45)}s
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[15, 20, 30, 45, 60, 90].map((sec) => {
+                        const active = Number(form.default_clip_duration_sec ?? 45) === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => setField("default_clip_duration_sec", sec)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition tabular ${
+                              active
+                                ? "bg-crimson-500 text-white"
+                                : "bg-obsidian-800 text-slate-300 hover:text-white hover:bg-obsidian-700"
+                            }`}
+                          >
+                            {sec}s
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="set-capture-dur"
+                        type="number"
+                        min={5}
+                        max={300}
+                        step={5}
+                        value={form.default_clip_duration_sec ?? 45}
+                        onChange={(e) =>
+                          setField(
+                            "default_clip_duration_sec",
+                            Math.max(5, Math.min(300, Number(e.target.value) || 30))
+                          )
+                        }
+                        className="studio-input font-mono text-xs w-28 tabular"
+                      />
+                      <span className="text-xs text-slate-400">
+                        Trailing seconds extracted for Shorts/Reels (full replay stays trimmable).
+                      </span>
+                    </div>
+                    {Number(form.default_clip_duration_sec ?? 45) >
+                      Number(form.obs_replay_buffer_duration_sec ?? 120) && (
+                      <p className="text-xs text-amber-300">
+                        Capture length is longer than your OBS Replay Buffer duration — OBS can only
+                        capture up to {Number(form.obs_replay_buffer_duration_sec ?? 120)}s.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </>
           )}
 
@@ -459,9 +706,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
           {tab === "triggers" && (
             <>
               <h3 className="text-base font-bold text-white">
-                Chat Commands, Hype Spikes &amp; In-Game Hotkey
+                In-Game Hotkeys, Chat Commands &amp; Hype Spikes
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+              {/* Dual Manual Hotkey Assignment */}
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <HotkeyRecorder
+                    id="set-hotkey"
+                    label="Auto-Clip Pipeline Hotkey"
+                    description="Saves OBS Replay Buffer and automatically runs ClipForge AI, captions, and 9:16 vertical rendering."
+                    value={form.hotkey_combo || "<ctrl>+<alt>+<f9>"}
+                    defaultValue="<ctrl>+<alt>+<f9>"
+                    enabled={Boolean(form.hotkey_enabled)}
+                    onChangeValue={(v) => setField("hotkey_combo", v)}
+                    onToggleEnabled={(v) => setField("hotkey_enabled", v)}
+                    accent="crimson"
+                  />
+                  <HotkeyRecorder
+                    id="set-raw-hotkey"
+                    label="Raw Replay Record Hotkey (Separated)"
+                    description="Saves the full raw OBS Replay Buffer directly to disk without triggering auto-clipping, AI, or rendering."
+                    value={form.raw_replay_hotkey_combo || "<ctrl>+<alt>+<f10>"}
+                    defaultValue="<ctrl>+<alt>+<f10>"
+                    enabled={Boolean(form.raw_replay_hotkey_enabled ?? true)}
+                    onChangeValue={(v) => setField("raw_replay_hotkey_combo", v)}
+                    onToggleEnabled={(v) => setField("raw_replay_hotkey_enabled", v)}
+                    error={
+                      hotkeyConflict
+                        ? "Conflicts with Auto-Clip Hotkey. Assign a different key combination."
+                        : null
+                    }
+                    accent="cyan"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
                 <div>
                   <label htmlFor="set-commands" className="text-xs text-slate-300 block mb-1">
                     Chat Trigger Commands (comma separated)
@@ -471,18 +752,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                     value={form.clip_commands || ""}
                     onChange={(e) => setField("clip_commands", e.target.value)}
                     className="studio-input font-mono"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="set-hotkey" className="text-xs text-slate-300 block mb-1">
-                    In-Game Clip Shortcut
-                  </label>
-                  <input
-                    id="set-hotkey"
-                    value={form.hotkey_combo || ""}
-                    onChange={(e) => setField("hotkey_combo", e.target.value)}
-                    className="studio-input font-mono"
-                    placeholder="<ctrl>+<alt>+<f9>"
                   />
                 </div>
                 <div>
@@ -569,15 +838,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                     className="w-4 h-4 accent-crimson-500"
                   />
                   Auto-clip on chat hype spikes
-                </label>
-                <label className="flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(form.hotkey_enabled)}
-                    onChange={(e) => setField("hotkey_enabled", e.target.checked)}
-                    className="w-4 h-4 accent-crimson-500"
-                  />
-                  Enable global in-game hotkey
                 </label>
               </div>
 
@@ -738,88 +998,365 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ notify, onSettingsSa
                   per clip after rendering inside Review Queue.
                 </p>
 
+                {/* Intro & Outro Video Transitions (Dropdown Selectors) */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Intro Visual Hook */}
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-sm font-medium text-white cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(form.intro_effect_enabled)}
-                        onChange={(e) => setField("intro_effect_enabled", e.target.checked)}
-                        className="w-4 h-4 accent-crimson-500"
-                      />
-                      Opening Visual Hook (0.45s)
+                  <div className="space-y-1.5">
+                    <label htmlFor="set-intro-trans" className="text-sm font-medium text-white block">
+                      Intro Video Transition
                     </label>
                     <select
-                      aria-label="Opening visual hook style"
-                      disabled={!form.intro_effect_enabled}
-                      value={
-                        form.intro_effect_style && form.intro_effect_style !== "none"
-                          ? form.intro_effect_style
-                          : "zoom_flash"
-                      }
-                      onChange={(e) => setField("intro_effect_style", e.target.value)}
-                      className="studio-input text-xs disabled:opacity-45"
+                      id="set-intro-trans"
+                      value={activeIntroTransition}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setField("intro_effect_style", val);
+                        setField("intro_effect_enabled", val !== "none");
+                      }}
+                      className="studio-input text-xs"
                     >
-                      <option value="zoom_flash">Smooth Punch Zoom + Flash</option>
-                      <option value="zoom_punch">Smooth Punch Zoom Only</option>
-                      <option value="flash_pop">Impact Flash Only</option>
+                      {(introTransitions.length > 0
+                        ? introTransitions
+                        : [
+                            { id: "none", label: "None (Direct Cut)", description: "" },
+                            { id: "zoom_flash", label: "Punch Zoom + Impact Flash (0.45s)", description: "" },
+                            { id: "zoom_punch", label: "Smooth Punch Zoom In (0.45s)", description: "" },
+                            { id: "flash_pop", label: "Impact Flash Pop (0.28s)", description: "" },
+                            { id: "zoom_out_drop", label: "Zoom-Out Slam (0.42s)", description: "" },
+                            { id: "fade_black", label: "Cinematic Fade from Black (0.55s)", description: "" },
+                            { id: "fade_white", label: "Flashbang Fade from White (0.45s)", description: "" },
+                            { id: "blur_snap", label: "Focus Blur Snap-In (0.45s)", description: "" },
+                            { id: "glitch_rgb", label: "RGB Glitch Split (0.38s)", description: "" },
+                            { id: "slide_up", label: "Slide Up Reveal (0.40s)", description: "" },
+                            { id: "whip_pan_left", label: "Whip Pan Horizontal (0.35s)", description: "" },
+                            { id: "cinema_bars", label: "Cinema Letterbox Open (0.55s)", description: "" },
+                          ]
+                      ).map((tr) => (
+                        <option key={tr.id} value={tr.id}>
+                          {tr.label}
+                        </option>
+                      ))}
                     </select>
+                    <p className="text-xs text-slate-400">
+                      {introTransitions.find((t) => t.id === activeIntroTransition)?.description ||
+                        "Opening visual transition applied to the start of every clip."}
+                    </p>
                   </div>
 
-                  {/* Intro Sound Effect + Listen */}
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-sm font-medium text-white cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(form.intro_sfx_enabled)}
-                        onChange={(e) => setField("intro_sfx_enabled", e.target.checked)}
-                        className="w-4 h-4 accent-crimson-500"
-                      />
-                      Opening Sound Effect (0.4s)
+                  <div className="space-y-1.5">
+                    <label htmlFor="set-outro-trans" className="text-sm font-medium text-white block">
+                      Outro Video Transition
                     </label>
+                    <select
+                      id="set-outro-trans"
+                      value={activeOutroTransition}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setField("outro_effect_style", val);
+                        setField("outro_effect_enabled", val !== "none");
+                      }}
+                      className="studio-input text-xs"
+                    >
+                      {(outroTransitions.length > 0
+                        ? outroTransitions
+                        : [
+                            { id: "none", label: "None (Direct Cut)", description: "" },
+                            { id: "fade_black", label: "Cinematic Fade to Black (0.65s)", description: "" },
+                            { id: "fade_white", label: "Flash Out to White (0.45s)", description: "" },
+                            { id: "zoom_fade_black", label: "Zoom-In + Fade to Black (0.70s)", description: "" },
+                            { id: "blur_fade", label: "Cinematic Blur & Fade Out (0.75s)", description: "" },
+                            { id: "glitch_out", label: "RGB Glitch Cut-Out (0.45s)", description: "" },
+                            { id: "cinema_bars_close", label: "Cinema Letterbox Close (0.60s)", description: "" },
+                          ]
+                      ).map((tr) => (
+                        <option key={tr.id} value={tr.id}>
+                          {tr.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-slate-400">
+                      {outroTransitions.find((t) => t.id === activeOutroTransition)?.description ||
+                        "Closing visual transition applied at the end of every clip."}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Intro & Outro Music / Audio Selectors + Custom Uploads */}
+                <div className="grid grid-cols-1 gap-4 pt-3 border-t border-slate-800/80">
+                  {/* Intro Music / SFX */}
+                  <div className="rounded-xl border border-slate-800 bg-obsidian-950/70 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label htmlFor="set-intro-audio" className="text-sm font-semibold text-white block">
+                          Intro Music / Sound Effect
+                        </label>
+                        <p className="text-xs text-slate-400">
+                          Plays right at the opening hook. Pick a built-in sting/music track or upload your own MP3/WAV.
+                        </p>
+                      </div>
+                      <input
+                        ref={introUploadRef}
+                        type="file"
+                        accept=".mp3,.wav,.m4a,.ogg"
+                        onChange={handleUploadIntroAudio}
+                        className="hidden"
+                      />
+                    </div>
+
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                       <select
-                        aria-label="Opening sound effect preset"
-                        disabled={!form.intro_sfx_enabled}
-                        value={activeSfx}
+                        id="set-intro-audio"
+                        value={activeIntroAudio}
                         onChange={(e) => {
                           stopPreview();
-                          setField("intro_sfx_preset", e.target.value);
+                          const val = e.target.value;
+                          setField("intro_sfx_preset", val);
+                          setField("intro_sfx_enabled", val !== "none");
                         }}
-                        className="studio-input text-xs w-full sm:flex-1 min-w-0 disabled:opacity-45"
+                        className="studio-input text-xs w-full sm:flex-1 min-w-0"
                       >
-                        <option value="esports_whoosh_pop">Whoosh + Sub-Bass Pop</option>
-                        <option value="sub_impact">Heavy Bass Drop + Snap</option>
-                        <option value="arcade_spark">Rising Synth Spark</option>
+                        {(introTracks.length > 0
+                          ? introTracks
+                          : [
+                              { id: "none", label: "None (No Intro Audio)", description: "", source: "builtin" },
+                              { id: "esports_whoosh_pop", label: "Whoosh + Sub-Bass Pop + Sparkle (0.42s)", description: "", source: "builtin" },
+                              { id: "sub_impact", label: "Heavy Esports Bass Drop + Crisp Air Snap (0.40s)", description: "", source: "builtin" },
+                              { id: "arcade_spark", label: "Snappy Rising Synth Spark + Click (0.30s)", description: "", source: "builtin" },
+                              { id: "hype_riser", label: "Hype Trap Intro Beat Drop (2.4s Music Sting)", description: "", source: "builtin" },
+                              { id: "cyber_fanfare", label: "Esports Synth Intro Theme (2.8s Music Opening)", description: "", source: "builtin" },
+                            ]
+                        ).map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.label}
+                          </option>
+                        ))}
                       </select>
-                      <button
-                        type="button"
-                        disabled={!form.intro_sfx_enabled}
-                        onClick={() =>
-                          toggleAudioPreview(
-                            `sfx:${activeSfx}`,
-                            `/api/settings/sfx/${encodeURIComponent(activeSfx)}/preview`
-                          )
-                        }
-                        className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition disabled:opacity-40 ${
-                          playingPreview?.startsWith("sfx:")
-                            ? "bg-crimson-500 text-white"
-                            : "studio-btn-secondary"
-                        }`}
-                      >
-                        {playingPreview?.startsWith("sfx:") ? (
-                          <>
-                            <Square className="w-3.5 h-3.5 fill-current" /> Stop
-                          </>
-                        ) : (
-                          <>
-                            <Volume2 className="w-3.5 h-3.5" /> Listen
-                          </>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={activeIntroAudio === "none"}
+                          onClick={() =>
+                            toggleAudioPreview(
+                              `intro:${activeIntroAudio}`,
+                              `/api/settings/audio/intro/preview?track_id=${encodeURIComponent(activeIntroAudio)}`
+                            )
+                          }
+                          className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition disabled:opacity-40 ${
+                            playingPreview?.startsWith("intro:")
+                              ? "bg-crimson-500 text-white"
+                              : "studio-btn-secondary"
+                          }`}
+                        >
+                          {playingPreview?.startsWith("intro:") ? (
+                            <>
+                              <Square className="w-3.5 h-3.5 fill-current" /> Stop
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" /> Listen
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => introUploadRef.current?.click()}
+                          className="studio-btn-secondary text-xs px-3 py-2 whitespace-nowrap"
+                        >
+                          <Upload className="w-3.5 h-3.5" /> Upload Intro
+                        </button>
+                        {activeIntroAudio.startsWith("custom:") && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteIntroAudio(activeIntroAudio)}
+                            title="Delete selected custom intro audio"
+                            aria-label="Delete selected custom intro audio"
+                            className="p-2 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-950/50 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
-                      </button>
+                      </div>
                     </div>
+
+                    {activeIntroAudio !== "none" && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                        <div>
+                          <label htmlFor="set-intro-vol" className="text-xs text-slate-300 block mb-1 tabular">
+                            Intro Volume: {Math.round(Number(form.intro_audio_volume ?? 0.82) * 100)}%
+                          </label>
+                          <input
+                            id="set-intro-vol"
+                            type="range"
+                            min={0.15}
+                            max={1.1}
+                            step={0.05}
+                            value={Number(form.intro_audio_volume ?? 0.82)}
+                            onChange={(e) => setField("intro_audio_volume", Number(e.target.value))}
+                            className="w-full accent-crimson-500"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="set-intro-dur" className="text-xs text-slate-300 shrink-0">
+                            Max Intro Length (sec):
+                          </label>
+                          <input
+                            id="set-intro-dur"
+                            type="number"
+                            min={0.5}
+                            max={12}
+                            step={0.5}
+                            value={form.intro_audio_duration_sec ?? 3.5}
+                            onChange={(e) =>
+                              setField(
+                                "intro_audio_duration_sec",
+                                Math.max(0.5, Math.min(12, Number(e.target.value) || 3.5))
+                              )
+                            }
+                            className="studio-input font-mono text-xs w-24 tabular"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
+
+                  {/* Outro Music / Audio */}
+                  <div className="rounded-xl border border-slate-800 bg-obsidian-950/70 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label htmlFor="set-outro-audio" className="text-sm font-semibold text-white block">
+                          Outro Music / Closing Sting
+                        </label>
+                        <p className="text-xs text-slate-400">
+                          Fades in cleanly over the final seconds of your clip. Pick a built-in outro or upload your own MP3/WAV.
+                        </p>
+                      </div>
+                      <input
+                        ref={outroUploadRef}
+                        type="file"
+                        accept=".mp3,.wav,.m4a,.ogg"
+                        onChange={handleUploadOutroAudio}
+                        className="hidden"
+                      />
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <select
+                        id="set-outro-audio"
+                        value={activeOutroAudio}
+                        onChange={(e) => {
+                          stopPreview();
+                          const val = e.target.value;
+                          setField("outro_audio_track", val);
+                          setField("outro_audio_enabled", val !== "none");
+                        }}
+                        className="studio-input text-xs w-full sm:flex-1 min-w-0"
+                      >
+                        {(outroTracks.length > 0
+                          ? outroTracks
+                          : [
+                              { id: "none", label: "None (No Outro Music)", description: "", source: "builtin" },
+                              { id: "valorant_outro_drop", label: "Esports Bass Outro + Clean Fade (3.0s)", description: "", source: "builtin" },
+                              { id: "chill_fade_out", label: "Lo-Fi Warm Chord Outro (3.5s)", description: "", source: "builtin" },
+                              { id: "hype_sting_out", label: "Snappy Victory Synth Sting (2.2s)", description: "", source: "builtin" },
+                              { id: "cinematic_boom", label: "Deep Sub-Boom Tail Fade (2.6s)", description: "", source: "builtin" },
+                            ]
+                        ).map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={activeOutroAudio === "none"}
+                          onClick={() =>
+                            toggleAudioPreview(
+                              `outro:${activeOutroAudio}`,
+                              `/api/settings/audio/outro/preview?track_id=${encodeURIComponent(activeOutroAudio)}`
+                            )
+                          }
+                          className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition disabled:opacity-40 ${
+                            playingPreview?.startsWith("outro:")
+                              ? "bg-crimson-500 text-white"
+                              : "studio-btn-secondary"
+                          }`}
+                        >
+                          {playingPreview?.startsWith("outro:") ? (
+                            <>
+                              <Square className="w-3.5 h-3.5 fill-current" /> Stop
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" /> Listen
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => outroUploadRef.current?.click()}
+                          className="studio-btn-secondary text-xs px-3 py-2 whitespace-nowrap"
+                        >
+                          <Upload className="w-3.5 h-3.5" /> Upload Outro
+                        </button>
+                        {activeOutroAudio.startsWith("custom:") && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOutroAudio(activeOutroAudio)}
+                            title="Delete selected custom outro music"
+                            aria-label="Delete selected custom outro music"
+                            className="p-2 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-950/50 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {activeOutroAudio !== "none" && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                        <div>
+                          <label htmlFor="set-outro-vol" className="text-xs text-slate-300 block mb-1 tabular">
+                            Outro Volume: {Math.round(Number(form.outro_audio_volume ?? 0.68) * 100)}%
+                          </label>
+                          <input
+                            id="set-outro-vol"
+                            type="range"
+                            min={0.15}
+                            max={1.1}
+                            step={0.05}
+                            value={Number(form.outro_audio_volume ?? 0.68)}
+                            onChange={(e) => setField("outro_audio_volume", Number(e.target.value))}
+                            className="w-full accent-crimson-500"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="set-outro-dur" className="text-xs text-slate-300 shrink-0">
+                            Outro Tail Length (sec):
+                          </label>
+                          <input
+                            id="set-outro-dur"
+                            type="number"
+                            min={1.0}
+                            max={12}
+                            step={0.5}
+                            value={form.outro_audio_duration_sec ?? 3.0}
+                            onChange={(e) =>
+                              setField(
+                                "outro_audio_duration_sec",
+                                Math.max(1.0, Math.min(12, Number(e.target.value) || 3.0))
+                              )
+                            }
+                            className="studio-input font-mono text-xs w-24 tabular"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
 
                   {/* Hook Banner + Duration */}
                   <div className="space-y-2">

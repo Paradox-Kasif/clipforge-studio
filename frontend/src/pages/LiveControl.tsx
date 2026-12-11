@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Cpu,
   FlaskConical,
+  HardDrive,
   Keyboard,
   MessageSquare,
   Mic,
@@ -247,6 +248,43 @@ export const LiveControl: React.FC<LiveControlProps> = ({
     }
   };
 
+  const handleSaveRawReplay = async () => {
+    setBusy("raw_replay");
+    try {
+      const res = await api.saveRawReplayNow();
+      notify(
+        `Saved Raw OBS Replay (${res.filename}, ${res.size_mb} MB) — skipped auto-clipping.`
+      );
+      onRefresh();
+    } catch (e: any) {
+      notify(e.message, "err");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleQuickReplayConfig = async (patch: {
+    replay_buffer_duration_sec?: number;
+    capture_duration_sec?: number;
+  }) => {
+    setBusy("replay_cfg");
+    try {
+      const res = await api.configureReplayBuffer({
+        ...patch,
+        apply_to_obs: patch.replay_buffer_duration_sec !== undefined,
+      });
+      notify(
+        res.obs_sync?.message ||
+          `Updated Auto-Clip capture window to ${res.capture_duration_sec}s.`
+      );
+      onRefresh();
+    } catch (e: any) {
+      notify(e.message, "err");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleSimulateClip = async () => {
     setBusy("sim");
     try {
@@ -414,6 +452,20 @@ export const LiveControl: React.FC<LiveControlProps> = ({
             />
             <button
               type="button"
+              onClick={handleSaveRawReplay}
+              disabled={busy !== null || !canClipNow}
+              title={
+                canClipNow
+                  ? "Save full raw OBS Replay Buffer directly to disk (bypasses auto-clipping)"
+                  : "Connect OBS Studio and start Replay Buffer first"
+              }
+              className="studio-btn-secondary py-2.5 px-3.5 text-xs border-cyan-500/40 text-cyan-200 hover:bg-cyan-950/40 whitespace-nowrap"
+            >
+              <HardDrive className="w-4 h-4" />
+              {busy === "raw_replay" ? "Saving Raw..." : "Save Raw Replay"}
+            </button>
+            <button
+              type="button"
               onClick={handleClipNow}
               disabled={busy !== null || !canClipNow}
               title={
@@ -491,6 +543,85 @@ export const LiveControl: React.FC<LiveControlProps> = ({
               <p className="text-xs text-amber-300 leading-snug">{status.obs.last_error}</p>
             )}
 
+            {/* Quick Replay Buffer & Capture Seconds Controls */}
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <div>
+                <label htmlFor="live-rb-dur" className="text-[11px] text-slate-400 block mb-0.5">
+                  Buffer Length
+                </label>
+                <select
+                  id="live-rb-dur"
+                  disabled={busy === "replay_cfg"}
+                  value={
+                    status?.obs.replay_buffer_duration_sec ||
+                    status?.replay_config?.replay_buffer_duration_sec ||
+                    Number(settingsPayload?.settings?.obs_replay_buffer_duration_sec ?? 120)
+                  }
+                  onChange={(e) =>
+                    handleQuickReplayConfig({
+                      replay_buffer_duration_sec: Number(e.target.value),
+                    })
+                  }
+                  className="studio-input py-1 px-2 text-xs font-mono tabular"
+                >
+                  {[30, 60, 90, 120, 180, 300].map((s) => (
+                    <option key={s} value={s}>
+                      {s}s
+                    </option>
+                  ))}
+                  {![30, 60, 90, 120, 180, 300].includes(
+                    status?.obs.replay_buffer_duration_sec ||
+                      status?.replay_config?.replay_buffer_duration_sec ||
+                      120
+                  ) && (
+                    <option
+                      value={
+                        status?.obs.replay_buffer_duration_sec ||
+                        status?.replay_config?.replay_buffer_duration_sec ||
+                        120
+                      }
+                    >
+                      {status?.obs.replay_buffer_duration_sec ||
+                        status?.replay_config?.replay_buffer_duration_sec}
+                      s
+                    </option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="live-cap-dur" className="text-[11px] text-slate-400 block mb-0.5">
+                  Clip Capture
+                </label>
+                <select
+                  id="live-cap-dur"
+                  disabled={busy === "replay_cfg"}
+                  value={
+                    status?.replay_config?.capture_duration_sec ||
+                    Number(settingsPayload?.settings?.default_clip_duration_sec ?? 45)
+                  }
+                  onChange={(e) =>
+                    handleQuickReplayConfig({
+                      capture_duration_sec: Number(e.target.value),
+                    })
+                  }
+                  className="studio-input py-1 px-2 text-xs font-mono tabular"
+                >
+                  {[15, 20, 30, 45, 60, 90].map((s) => (
+                    <option key={s} value={s}>
+                      Last {s}s
+                    </option>
+                  ))}
+                  {![15, 20, 30, 45, 60, 90].includes(
+                    status?.replay_config?.capture_duration_sec || 45
+                  ) && (
+                    <option value={status?.replay_config?.capture_duration_sec || 45}>
+                      Last {status?.replay_config?.capture_duration_sec}s
+                    </option>
+                  )}
+                </select>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2">
               {!obsConnected ? (
                 <button
@@ -567,39 +698,67 @@ export const LiveControl: React.FC<LiveControlProps> = ({
             </button>
           </div>
 
-          {/* In-Game Hotkey Tally */}
+          {/* In-Game Hotkeys Tally (Auto-Clip + Separated Raw Replay) */}
           <div className="py-3 sm:py-0 xl:px-4 flex flex-col justify-between gap-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Keyboard
                   className={`w-5 h-5 shrink-0 ${
-                    status?.hotkey.enabled ? "text-emerald-400" : "text-slate-400"
+                    status?.hotkey.enabled || status?.hotkey.raw_replay_enabled
+                      ? "text-emerald-400"
+                      : "text-slate-400"
                   }`}
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    In-Game Hotkey
+                    In-Game Hotkeys
                   </div>
-                  <div className="text-base font-bold text-white leading-tight mt-0.5">
-                    {status
-                      ? status.hotkey.enabled
-                        ? "LISTENING"
-                        : "OFF"
-                      : "Checking..."}
-                  </div>
-                  <div className="text-xs font-mono text-amber-300 mt-0.5">
-                    {formatHotkeyLabel(status?.hotkey.combo || "<ctrl>+<alt>+<f9>")}
+                  <div className="text-xs font-mono mt-1 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Auto-Clip:</span>
+                      <span className={status?.hotkey.enabled ? "text-amber-300 font-semibold" : "text-slate-500"}>
+                        {status?.hotkey.enabled
+                          ? formatHotkeyLabel(status.hotkey.combo || "<ctrl>+<alt>+<f9>")
+                          : "OFF"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Raw Replay:</span>
+                      <span
+                        className={
+                          status?.hotkey.raw_replay_enabled
+                            ? "text-cyan-300 font-semibold"
+                            : "text-slate-500"
+                        }
+                      >
+                        {status?.hotkey.raw_replay_enabled
+                          ? formatHotkeyLabel(
+                              status.hotkey.raw_replay_combo || "<ctrl>+<alt>+<f10>"
+                            )
+                          : "OFF"}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            {status?.hotkey.last_error ? (
-              <p className="text-xs text-amber-300 leading-snug">{status.hotkey.last_error}</p>
-            ) : (
-              <p className="text-xs text-slate-300 leading-snug">
-                Vanguard-safe shortcut — press anytime mid-match.
+            {status?.hotkey.last_error || status?.hotkey.raw_replay_last_error ? (
+              <p className="text-xs text-amber-300 leading-snug">
+                {status.hotkey.last_error || status.hotkey.raw_replay_last_error}
               </p>
+            ) : status?.last_raw_replay ? (
+              <p className="text-xs text-cyan-200 leading-snug truncate" title={status.last_raw_replay.path}>
+                Last raw: {status.last_raw_replay.filename} ({status.last_raw_replay.size_mb} MB)
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate("settings")}
+                className="text-xs text-cyan-300 hover:underline text-left font-medium"
+              >
+                Reassign hotkeys in Settings →
+              </button>
             )}
           </div>
 

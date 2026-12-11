@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     obs_port: int = Field(default=4455)
     obs_password: str = Field(default="")
     obs_replay_dir: str = Field(default="")
+    obs_replay_buffer_duration_sec: int = Field(default=120)
 
     # Triggers
     clip_commands: str = Field(default="!clip,!clutch")
@@ -88,6 +89,8 @@ class Settings(BaseSettings):
     clip_user_cooldown_sec: int = Field(default=60)
     hotkey_combo: str = Field(default="<ctrl>+<alt>+<f9>")
     hotkey_enabled: bool = Field(default=True)
+    raw_replay_hotkey_combo: str = Field(default="<ctrl>+<alt>+<f10>")
+    raw_replay_hotkey_enabled: bool = Field(default=True)
     voice_clip_enabled: bool = Field(default=False)
     voice_clip_phrases: str = Field(
         default="clip that,clip it,clip this,save that clip,clipforge"
@@ -124,9 +127,17 @@ class Settings(BaseSettings):
     captions_enabled_by_default: bool = Field(default=True)
     default_clip_duration_sec: int = Field(default=45)
     intro_effect_enabled: bool = Field(default=True)
-    intro_effect_style: str = Field(default="zoom_flash")  # zoom_flash | zoom_punch | flash_pop | none
+    intro_effect_style: str = Field(default="zoom_flash")
+    outro_effect_enabled: bool = Field(default=False)
+    outro_effect_style: str = Field(default="none")
     intro_sfx_enabled: bool = Field(default=True)
-    intro_sfx_preset: str = Field(default="esports_whoosh_pop")  # esports_whoosh_pop | sub_impact | arcade_spark | none
+    intro_sfx_preset: str = Field(default="esports_whoosh_pop")  # built-in preset | custom:<filename> | none
+    intro_audio_duration_sec: float = Field(default=3.5)
+    intro_audio_volume: float = Field(default=0.82)
+    outro_audio_enabled: bool = Field(default=False)
+    outro_audio_track: str = Field(default="none")  # built-in preset | custom:<filename> | none
+    outro_audio_duration_sec: float = Field(default=3.0)
+    outro_audio_volume: float = Field(default=0.68)
 
     # Virality & Retention Enhancements (Hook Banner, Reaction Zoom, Auto-Ducked BGM)
     hook_banner_enabled: bool = Field(default=True)

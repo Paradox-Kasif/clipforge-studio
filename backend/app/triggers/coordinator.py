@@ -36,6 +36,7 @@ class TriggerCoordinator:
         self.hub = hub
         self._enqueue_clip = enqueue_clip
         self._capture_lock = threading.Lock()
+        self._last_raw_replay: dict[str, Any] | None = None
 
         self.obs = OBSController()
         self.chat = YouTubeChatListener(
@@ -49,7 +50,10 @@ class TriggerCoordinator:
             on_velocity=lambda vel: self.hub.publish_sync("chat_velocity", {**vel, "platform": "kick"}),
             on_status=lambda st: self.hub.publish_sync("kick_chat_status", st),
         )
-        self.hotkey = HotkeyService(on_trigger=self._handle_hotkey_trigger)
+        self.hotkey = HotkeyService(
+            on_trigger=self._handle_hotkey_trigger,
+            on_raw_replay=self._handle_raw_replay_hotkey_trigger,
+        )
         self.voice = VoiceClipService(
             on_trigger=self._handle_voice_trigger,
             on_status=lambda st: self.hub.publish_sync("voice_status", st),
@@ -69,10 +73,12 @@ class TriggerCoordinator:
         )
         self.chat.analyzer.configure(**chat_cfg)
         self.kick_chat.analyzer.configure(**chat_cfg)
-        if settings.hotkey_enabled:
-            self.hotkey.start(settings.hotkey_combo)
-        else:
-            self.hotkey.stop()
+        self.hotkey.configure(
+            auto_clip_enabled=settings.hotkey_enabled,
+            auto_clip_combo=settings.hotkey_combo,
+            raw_replay_enabled=settings.raw_replay_hotkey_enabled,
+            raw_replay_combo=settings.raw_replay_hotkey_combo,
+        )
         self.voice.configure(
             enabled=settings.voice_clip_enabled,
             phrases=parse_voice_phrases(settings.voice_clip_phrases),
@@ -117,6 +123,52 @@ class TriggerCoordinator:
             },
             daemon=True,
         ).start()
+
+    def _handle_raw_replay_hotkey_trigger(self) -> None:
+        threading.Thread(
+            target=self._safe_trigger_raw_replay_save,
+            kwargs={"triggered_by": "Raw Replay Hotkey"},
+            daemon=True,
+        ).start()
+
+    def _safe_trigger_raw_replay_save(self, *, triggered_by: str) -> dict[str, Any] | None:
+        try:
+            return self.trigger_raw_replay_save(triggered_by=triggered_by)
+        except Exception as exc:
+            logger.error("Raw replay save failed: %s", exc)
+            self.hub.publish_sync(
+                "trigger_error",
+                {
+                    "trigger_source": "raw_replay_hotkey",
+                    "error": str(exc),
+                },
+            )
+            return None
+
+    def trigger_raw_replay_save(self, *, triggered_by: str = "Raw Replay Hotkey") -> dict[str, Any]:
+        """Save the full OBS Replay Buffer purely as a raw file (completely bypasses automated clipping)."""
+        with self._capture_lock:
+            settings = self.db.get_effective_settings()
+            saved_path = self.obs.save_replay_buffer_raw(
+                fallback_replay_dir=settings.obs_replay_dir,
+            )
+            size_mb = round(saved_path.stat().st_size / (1024.0 * 1024.0), 2) if saved_path.exists() else 0.0
+            try:
+                info = probe_media(saved_path)
+                dur = round(info.duration_sec, 1)
+            except Exception:
+                dur = 0.0
+            payload = {
+                "filename": saved_path.name,
+                "path": str(saved_path),
+                "size_mb": size_mb,
+                "duration_sec": dur,
+                "triggered_by": triggered_by,
+                "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            self._last_raw_replay = payload
+            self.hub.publish_sync("raw_replay_saved", payload)
+            return payload
 
     def _handle_chat_trigger(self, evt: ChatTriggerEvent) -> None:
         self.hub.publish_sync(
@@ -168,17 +220,27 @@ class TriggerCoordinator:
         triggered_by: str = "Streamer",
         note: str = "",
     ) -> ClipRecord:
-        """Ask OBS to save its Replay Buffer and enqueue the resulting clip."""
+        """Ask OBS to save its Replay Buffer, apply the capture-seconds window, and enqueue the clip."""
         with self._capture_lock:
             settings = self.db.get_effective_settings()
             raw_path = self.obs.save_replay_and_wait(
                 fallback_replay_dir=settings.obs_replay_dir,
             )
+            info = probe_media(raw_path)
+            capture_sec = max(5.0, float(settings.default_clip_duration_sec))
+            if info.duration_sec > capture_sec + 0.5:
+                win_start = round(max(0.0, info.duration_sec - capture_sec), 2)
+                win_end = round(info.duration_sec, 2)
+            else:
+                win_start = 0.0
+                win_end = round(info.duration_sec, 2)
             return self.ingest_raw_file(
                 raw_path=raw_path,
                 trigger_source=trigger_source,
                 triggered_by=triggered_by,
                 note=note,
+                start_sec=win_start,
+                end_sec=win_end,
             )
 
     def trigger_simulated_clip(
@@ -239,10 +301,16 @@ class TriggerCoordinator:
         return clip
 
     def get_live_status(self) -> dict[str, Any]:
+        settings = self.db.get_effective_settings()
         return {
             "obs": self.obs.get_status(),
             "chat": self.chat.get_status(),
             "kick_chat": self.kick_chat.get_status(),
             "hotkey": self.hotkey.get_status(),
             "voice": self.voice.get_status(),
+            "last_raw_replay": self._last_raw_replay,
+            "replay_config": {
+                "replay_buffer_duration_sec": settings.obs_replay_buffer_duration_sec,
+                "capture_duration_sec": settings.default_clip_duration_sec,
+            },
         }

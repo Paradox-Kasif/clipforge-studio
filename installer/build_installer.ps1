@@ -48,12 +48,16 @@ Copy-Item (Join-Path $Root "assets\clipforge.ico") $AppAssets -Force
 
 $AppDataAssets = Join-Path $AppDir "data\assets"
 New-Item -ItemType Directory -Force -Path $AppDataAssets | Out-Null
-# Bundle ONLY clean stock assets (2,170 cat memes + built-in BGM/SFX); never bundle user logos or custom BGM
+# Bundle ONLY clean stock assets (2,170 cat memes + built-in BGM/Intro/Outro SFX); never bundle user logos or custom audio
 Copy-Item (Join-Path $Root "data\assets\cat_memes") (Join-Path $AppDataAssets "cat_memes") -Recurse -Force
 $AppBgmDir = Join-Path $AppDataAssets "bgm"
 New-Item -ItemType Directory -Force -Path $AppBgmDir | Out-Null
 Get-ChildItem (Join-Path $Root "data\assets\bgm") -Filter "builtin_*.wav" -ErrorAction SilentlyContinue |
     Copy-Item -Destination $AppBgmDir -Force
+$AppOutroDir = Join-Path $AppDataAssets "outro"
+New-Item -ItemType Directory -Force -Path $AppOutroDir | Out-Null
+Get-ChildItem (Join-Path $Root "data\assets\outro") -Filter "builtin_*.wav" -ErrorAction SilentlyContinue |
+    Copy-Item -Destination $AppOutroDir -Force
 Get-ChildItem (Join-Path $Root "data\assets") -Filter "intro_sfx_*.wav" -ErrorAction SilentlyContinue |
     Copy-Item -Destination $AppDataAssets -Force
 

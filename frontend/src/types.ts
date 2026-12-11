@@ -97,7 +97,12 @@ export interface ClipRecord {
   hashtags: string[];
   captions_enabled: boolean;
   intro_effect_enabled: boolean;
+  intro_effect_style?: string | null;
+  outro_effect_style?: string | null;
   intro_sfx_enabled: boolean;
+  intro_sfx_track?: string | null;
+  outro_audio_enabled?: boolean;
+  outro_audio_track?: string | null;
   hook_banner_enabled: boolean;
   reaction_zoom_enabled: boolean;
   meme_stickers_enabled?: boolean;
@@ -196,6 +201,8 @@ export interface LiveStatus {
     host: string;
     port: number;
     replay_buffer_active: boolean;
+    replay_buffer_duration_sec?: number | null;
+    output_mode?: string;
     streaming: boolean;
     recording: boolean;
     current_scene: string;
@@ -220,6 +227,21 @@ export interface LiveStatus {
     enabled: boolean;
     combo: string;
     last_error: string | null;
+    raw_replay_enabled?: boolean;
+    raw_replay_combo?: string;
+    raw_replay_last_error?: string | null;
+  };
+  last_raw_replay?: {
+    filename: string;
+    path: string;
+    size_mb: number;
+    duration_sec: number;
+    triggered_by: string;
+    saved_at: string;
+  } | null;
+  replay_config?: {
+    replay_buffer_duration_sec: number;
+    capture_duration_sec: number;
   };
   voice?: VoiceStatus;
   worker: {
@@ -327,9 +349,16 @@ export interface ScheduleResponse {
 
 export interface BgmTrackOption {
   id: string;
+  filename?: string;
   label: string;
   description: string;
   source: "builtin" | "custom";
+}
+
+export interface TransitionOption {
+  id: string;
+  label: string;
+  description: string;
 }
 
 export interface StorageReplayFile {

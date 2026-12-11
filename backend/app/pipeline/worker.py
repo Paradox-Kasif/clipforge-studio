@@ -23,7 +23,11 @@ from .meme_stickers import plan_meme_stickers
 from .overlays import prepare_video_overlays
 from .gemini_analyzer import analyze_valorant_clip, transcribe_clip_with_gemini
 from .hype_audio import detect_audio_hype_peaks
-from .intro_sfx import ensure_intro_sfx_wav
+from .intro_sfx import (
+    ensure_intro_sfx_wav,
+    resolve_intro_audio_path,
+    resolve_outro_audio_path,
+)
 from .renderer import (
     extract_analysis_proxy,
     extract_thumbnail,
@@ -160,22 +164,29 @@ class PipelineWorker:
             ):
                 proxy_path = TEMP_DIR / f"proxy_clip_{clip_id}.mp4"
                 try:
-                    extract_analysis_proxy(raw_path, proxy_path)
+                    window_start = max(0.0, float(start_sec))
+                    window_dur = max(1.0, float(end_sec) - window_start) if end_sec > window_start else info.duration_sec
+                    extract_analysis_proxy(
+                        raw_path,
+                        proxy_path,
+                        start_sec=window_start,
+                        duration_sec=window_dur if window_start > 0.1 or window_dur < info.duration_sec - 0.5 else None,
+                    )
                     analysis = analyze_valorant_clip(
                         proxy_path,
                         api_key=settings.gemini_api_key,
                         model=settings.gemini_model,
                         language_style=settings.content_language_style,
                     )
-                    rec_s = float(analysis.get("recommended_start_sec", 0.0))
-                    rec_e = float(analysis.get("recommended_end_sec", info.duration_sec))
-                    if 0.0 <= rec_s < rec_e <= info.duration_sec + 0.5 and (rec_e - rec_s) >= 3.0:
+                    rec_s = float(analysis.get("recommended_start_sec", 0.0)) + window_start
+                    rec_e = float(analysis.get("recommended_end_sec", window_dur)) + window_start
+                    if window_start <= rec_s < rec_e <= info.duration_sec + 0.5 and (rec_e - rec_s) >= 3.0:
                         start_sec = round(rec_s, 2)
                         end_sec = round(min(info.duration_sec, rec_e), 2)
 
                     peak_sec = analysis.get("peak_moment_sec")
                     if peak_sec is not None:
-                        peak_val = float(peak_sec)
+                        peak_val = float(peak_sec) + window_start
                         if not (start_sec <= peak_val <= end_sec):
                             peak_val = round((start_sec + end_sec) / 2.0, 2)
                     else:
@@ -219,7 +230,8 @@ class PipelineWorker:
                         )
                         if peaks:
                             hype_score = max(hype_score, int(round(peaks[0].score)))
-                            if info.duration_sec > settings.default_clip_duration_sec + 5:
+                            already_windowed = (end_sec - start_sec) <= float(settings.default_clip_duration_sec) + 2.0
+                            if not already_windowed and info.duration_sec > settings.default_clip_duration_sec + 5:
                                 start_sec = peaks[0].start_sec
                                 end_sec = peaks[0].end_sec
                     except Exception as exc:
@@ -328,7 +340,9 @@ class PipelineWorker:
                 self.db.update_clip(clip_id, progress=mapped)
                 self._broadcast_clip(clip_id)
 
-        if clip.intro_effect_enabled:
+        if clip.intro_effect_style is not None:
+            intro_fx = clip.intro_effect_style.strip() or "none"
+        elif clip.intro_effect_enabled:
             intro_fx = (
                 settings.intro_effect_style
                 if settings.intro_effect_style and settings.intro_effect_style != "none"
@@ -337,15 +351,50 @@ class PipelineWorker:
         else:
             intro_fx = "none"
 
-        if clip.intro_sfx_enabled:
+        if clip.outro_effect_style is not None:
+            outro_fx = clip.outro_effect_style.strip() or "none"
+        elif settings.outro_effect_enabled:
+            outro_fx = (
+                settings.outro_effect_style
+                if settings.outro_effect_style and settings.outro_effect_style != "none"
+                else "none"
+            )
+        else:
+            outro_fx = "none"
+
+        if clip.intro_sfx_track is not None:
+            chosen_intro_track = clip.intro_sfx_track.strip()
+            intro_sfx = (
+                resolve_intro_audio_path(chosen_intro_track)
+                if chosen_intro_track and chosen_intro_track != "none"
+                else None
+            )
+        elif clip.intro_sfx_enabled:
             sfx_preset = (
                 settings.intro_sfx_preset
                 if settings.intro_sfx_preset and settings.intro_sfx_preset != "none"
                 else "esports_whoosh_pop"
             )
-            intro_sfx = ensure_intro_sfx_wav(sfx_preset)
+            intro_sfx = resolve_intro_audio_path(sfx_preset)
         else:
             intro_sfx = None
+
+        if clip.outro_audio_track is not None:
+            chosen_outro_track = clip.outro_audio_track.strip()
+            outro_audio = (
+                resolve_outro_audio_path(chosen_outro_track)
+                if chosen_outro_track and chosen_outro_track != "none"
+                else None
+            )
+        elif clip.outro_audio_enabled:
+            outro_preset = (settings.outro_audio_track or "none").strip()
+            outro_audio = (
+                resolve_outro_audio_path(outro_preset)
+                if outro_preset and outro_preset != "none"
+                else None
+            )
+        else:
+            outro_audio = None
 
         if clip.bgm_enabled:
             chosen_bgm = (clip.bgm_track or settings.bgm_track or "phonk_pulse").strip()
@@ -412,7 +461,13 @@ class PipelineWorker:
                 end_sec=clip.end_sec,
                 ass_path=ass_path,
                 intro_effect_style=intro_fx,
+                outro_effect_style=outro_fx,
                 intro_sfx_path=intro_sfx,
+                intro_audio_duration_sec=settings.intro_audio_duration_sec,
+                intro_audio_volume=settings.intro_audio_volume,
+                outro_audio_path=outro_audio,
+                outro_audio_duration_sec=settings.outro_audio_duration_sec,
+                outro_audio_volume=settings.outro_audio_volume,
                 reaction_peak_rel_sec=reaction_peak_rel_sec,
                 bgm_path=bgm_file,
                 bgm_volume=settings.bgm_volume,

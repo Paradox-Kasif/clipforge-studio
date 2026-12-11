@@ -58,6 +58,8 @@ class OBSController:
         self._on_replay_saved = on_replay_saved
         self._pending_replay_event = threading.Event()
         self._last_saved_path: Path | None = None
+        self._replay_buffer_duration_sec: int | None = None
+        self._output_mode: str = ""
 
     def set_replay_callback(self, cb: Callable[[Path], None]) -> None:
         self._on_replay_saved = cb
@@ -87,6 +89,7 @@ class OBSController:
                 )
                 self._evt_client.callback.register(self._handle_replay_buffer_saved)
                 self._connected = True
+                self._replay_buffer_duration_sec = self._read_replay_buffer_duration_locked()
                 logger.info("Connected to OBS WebSocket at %s:%s", host, port)
                 return self.get_status()
             except Exception as exc:
@@ -108,6 +111,115 @@ class OBSController:
                         pass
             self._evt_client = None
             self._req_client = None
+            self._replay_buffer_duration_sec = None
+            self._output_mode = ""
+
+    def _read_replay_buffer_duration_locked(self) -> int | None:
+        """Best-effort read of OBS Replay Buffer Max Time (RecRBTime) via OBS WebSocket v5."""
+        if not self._connected or self._req_client is None:
+            return None
+        mode = ""
+        try:
+            mode_resp = self._req_client.get_profile_parameter("Output", "Mode")
+            mode = str(
+                getattr(mode_resp, "parameter_value", None)
+                or getattr(mode_resp, "default_parameter_value", "")
+                or ""
+            ).strip()
+            self._output_mode = mode
+        except Exception:
+            mode = ""
+
+        categories = (
+            ("AdvOut", "SimpleOutput")
+            if mode.lower() == "advanced"
+            else ("SimpleOutput", "AdvOut")
+        )
+        for cat in categories:
+            try:
+                resp = self._req_client.get_profile_parameter(cat, "RecRBTime")
+                raw = (
+                    getattr(resp, "parameter_value", None)
+                    or getattr(resp, "default_parameter_value", None)
+                )
+                if raw is not None and str(raw).strip():
+                    val = int(round(float(str(raw).strip())))
+                    if 5 <= val <= 3600:
+                        return val
+            except Exception:
+                continue
+        return None
+
+    def set_replay_buffer_duration(
+        self,
+        seconds: int,
+        *,
+        restart_if_active: bool = True,
+    ) -> dict[str, Any]:
+        """Update OBS Replay Buffer duration (RecRBTime) and optionally restart buffer to apply live."""
+        sec = max(10, min(600, int(seconds)))
+        with self._lock:
+            if not self._connected or self._req_client is None:
+                return {
+                    "applied_to_obs": False,
+                    "restarted_buffer": False,
+                    "duration_sec": sec,
+                    "message": (
+                        f"Saved {sec}s target in ClipForge. Connect OBS to apply automatically, "
+                        "or set Maximum Replay Time in OBS Settings -> Output -> Replay Buffer."
+                    ),
+                }
+
+            was_active = False
+            try:
+                rb = self._req_client.get_replay_buffer_status()
+                was_active = bool(getattr(rb, "output_active", False))
+            except Exception:
+                was_active = False
+
+            updated_any = False
+            for cat in ("SimpleOutput", "AdvOut"):
+                try:
+                    self._req_client.set_profile_parameter(cat, "RecRBTime", str(sec))
+                    updated_any = True
+                except Exception:
+                    continue
+
+            restarted = False
+            if updated_any and was_active and restart_if_active:
+                try:
+                    self._req_client.stop_replay_buffer()
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline:
+                        time.sleep(0.25)
+                        st = self._req_client.get_replay_buffer_status()
+                        if not getattr(st, "output_active", False):
+                            break
+                    self._req_client.start_replay_buffer()
+                    time.sleep(0.3)
+                    restarted = True
+                except Exception as exc:
+                    logger.warning("Could not restart OBS Replay Buffer after duration update: %s", exc)
+
+            if updated_any:
+                self._replay_buffer_duration_sec = self._read_replay_buffer_duration_locked() or sec
+                msg = (
+                    f"Updated OBS Replay Buffer to {sec}s and restarted buffer live."
+                    if restarted
+                    else f"Updated OBS Replay Buffer profile to {sec}s (takes effect next time Replay Buffer starts)."
+                )
+            else:
+                msg = (
+                    f"Saved {sec}s in ClipForge, but OBS did not accept profile change. "
+                    "Verify OBS Settings -> Output -> Replay Buffer."
+                )
+
+            return {
+                "applied_to_obs": updated_any,
+                "restarted_buffer": restarted,
+                "duration_sec": self._replay_buffer_duration_sec or sec,
+                "message": msg,
+            }
 
     def _handle_replay_buffer_saved(self, data: Any) -> None:
         """OBS EventClient callback triggered when ReplayBufferSaved fires."""
@@ -137,6 +249,8 @@ class OBSController:
                 "host": self._host,
                 "port": self._port,
                 "replay_buffer_active": False,
+                "replay_buffer_duration_sec": self._replay_buffer_duration_sec,
+                "output_mode": self._output_mode,
                 "streaming": False,
                 "recording": False,
                 "current_scene": "",
@@ -194,15 +308,15 @@ class OBSController:
             time.sleep(0.3)
             return self.get_status()
 
-    def save_replay_and_wait(
+    def save_replay_buffer_raw(
         self,
         *,
         fallback_replay_dir: str = "",
         timeout_sec: float = 15.0,
     ) -> Path:
         """
-        Trigger OBS SaveReplayBuffer and wait for the saved file to be ready on disk.
-        Copies the saved replay into ClipForge's managed data/raw folder.
+        Trigger OBS SaveReplayBuffer and wait for OBS's own replay file to finish flushing.
+        Does NOT copy into ClipForge's auto-clip folder or enqueue any automated processing.
         """
         with self._lock:
             if not self._connected or self._req_client is None:
@@ -251,6 +365,21 @@ class OBSController:
         if not wait_for_file_ready(saved_path, timeout_sec=timeout_sec):
             raise RuntimeError(f"OBS replay file did not finish writing: {saved_path}")
 
+        return saved_path
+
+    def save_replay_and_wait(
+        self,
+        *,
+        fallback_replay_dir: str = "",
+        timeout_sec: float = 15.0,
+    ) -> Path:
+        """
+        Trigger OBS SaveReplayBuffer, wait for flush, and copy into ClipForge's managed data/raw folder.
+        """
+        saved_path = self.save_replay_buffer_raw(
+            fallback_replay_dir=fallback_replay_dir,
+            timeout_sec=timeout_sec,
+        )
         # Copy into ClipForge's raw clips folder so OBS cleanup never deletes queued clips
         RAW_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
         dest_name = f"obs_{int(time.time())}_{saved_path.name}"

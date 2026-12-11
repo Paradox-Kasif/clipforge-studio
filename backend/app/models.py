@@ -151,7 +151,12 @@ class ClipRecord(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     captions_enabled: bool = True
     intro_effect_enabled: bool = True
+    intro_effect_style: str | None = None
+    outro_effect_style: str | None = None
     intro_sfx_enabled: bool = True
+    intro_sfx_track: str | None = None
+    outro_audio_enabled: bool = False
+    outro_audio_track: str | None = None
     hook_banner_enabled: bool = True
     reaction_zoom_enabled: bool = True
     bgm_enabled: bool = True
@@ -183,7 +188,12 @@ class ClipUpdateRequest(BaseModel):
     end_sec: float | None = Field(default=None, ge=0.0)
     captions_enabled: bool | None = None
     intro_effect_enabled: bool | None = None
+    intro_effect_style: str | None = None
+    outro_effect_style: str | None = None
     intro_sfx_enabled: bool | None = None
+    intro_sfx_track: str | None = None
+    outro_audio_enabled: bool | None = None
+    outro_audio_track: str | None = None
     hook_banner_enabled: bool | None = None
     reaction_zoom_enabled: bool | None = None
     bgm_enabled: bool | None = None

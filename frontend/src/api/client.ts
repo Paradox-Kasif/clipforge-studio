@@ -14,6 +14,7 @@ import type {
   SettingsPayload,
   StorageSummary,
   ThumbnailStyleOption,
+  TransitionOption,
   VideoOverlayItem,
   VoiceStatus,
 } from "../types";
@@ -71,6 +72,34 @@ export const api = {
   disconnectObs: () => req<LiveStatus["obs"]>("/api/live/obs/disconnect", { method: "POST" }),
   startReplay: () => req<LiveStatus["obs"]>("/api/live/obs/replay/start", { method: "POST" }),
   stopReplay: () => req<LiveStatus["obs"]>("/api/live/obs/replay/stop", { method: "POST" }),
+  configureReplayBuffer: (payload: {
+    replay_buffer_duration_sec?: number;
+    capture_duration_sec?: number;
+    apply_to_obs?: boolean;
+  }) =>
+    req<{
+      replay_buffer_duration_sec: number;
+      capture_duration_sec: number;
+      obs_sync: {
+        applied_to_obs: boolean;
+        restarted_buffer: boolean;
+        duration_sec: number;
+        message: string;
+      } | null;
+      obs: LiveStatus["obs"];
+    }>("/api/live/obs/replay/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  saveRawReplayNow: () =>
+    req<{
+      filename: string;
+      path: string;
+      size_mb: number;
+      duration_sec: number;
+      triggered_by: string;
+      saved_at: string;
+    }>("/api/live/raw-replay-now", { method: "POST" }),
   connectChat: (stream_url_or_id: string) =>
     req<LiveStatus["chat"]>("/api/live/chat/connect", {
       method: "POST",
@@ -184,6 +213,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ instruction }),
     }),
+  uploadClipCover: (id: number, file: File, fitMode: "cover" | "contain_blur" = "cover") => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<ClipRecord>(
+      `/api/clips/${id}/upload-cover?fit_mode=${encodeURIComponent(fitMode)}`,
+      {
+        method: "POST",
+        body: fd,
+      }
+    );
+  },
+  removeClipCover: (id: number) =>
+    req<ClipRecord>(`/api/clips/${id}/cover`, { method: "DELETE" }),
 
   // Standalone AI Thumbnails Studio
   listThumbnailStyles: () => req<ThumbnailStyleOption[]>("/api/thumbnails/styles"),
@@ -217,6 +259,21 @@ export const api = {
     req<{ deleted: boolean }>(`/api/thumbnails/${id}`, { method: "DELETE" }),
   applyThumbnailToClip: (thumbId: number, clipId: number) =>
     req<ClipRecord>(`/api/thumbnails/${thumbId}/apply/${clipId}`, { method: "POST" }),
+  uploadStudioCover: (
+    file: File,
+    opts?: { fitMode?: "cover" | "contain_blur"; clipId?: number | null; hookText?: string }
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const params = new URLSearchParams();
+    params.set("fit_mode", opts?.fitMode || "cover");
+    if (opts?.clipId) params.set("clip_id", String(opts.clipId));
+    if (opts?.hookText) params.set("hook_text", opts.hookText);
+    return req<GeneratedThumbnailRecord>(`/api/thumbnails/upload-cover?${params.toString()}`, {
+      method: "POST",
+      body: fd,
+    });
+  },
 
   // Layout Presets
   listLayouts: () => req<LayoutPreset[]>("/api/layouts"),
@@ -291,7 +348,50 @@ export const api = {
       "/api/settings/instagram/test"
     ),
 
-  // Auto-Ducked BGM Tracks
+  // Auto-Ducked BGM, Intro/Outro Audio & Transitions
+  listTransitions: () =>
+    req<{
+      intro: TransitionOption[];
+      outro: TransitionOption[];
+      active_intro: string;
+      active_outro: string;
+    }>("/api/settings/transitions"),
+  listIntroAudio: () =>
+    req<{ tracks: BgmTrackOption[]; active_track: string }>("/api/settings/audio/intro"),
+  uploadIntroAudio: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ track_id: string; tracks: BgmTrackOption[] }>(
+      "/api/settings/audio/intro/upload",
+      {
+        method: "POST",
+        body: fd,
+      }
+    );
+  },
+  deleteIntroAudio: (filename: string) =>
+    req<{ deleted: boolean; filename: string; tracks: BgmTrackOption[] }>(
+      `/api/settings/audio/intro/${encodeURIComponent(filename)}`,
+      { method: "DELETE" }
+    ),
+  listOutroAudio: () =>
+    req<{ tracks: BgmTrackOption[]; active_track: string }>("/api/settings/audio/outro"),
+  uploadOutroAudio: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ track_id: string; tracks: BgmTrackOption[] }>(
+      "/api/settings/audio/outro/upload",
+      {
+        method: "POST",
+        body: fd,
+      }
+    );
+  },
+  deleteOutroAudio: (filename: string) =>
+    req<{ deleted: boolean; filename: string; tracks: BgmTrackOption[] }>(
+      `/api/settings/audio/outro/${encodeURIComponent(filename)}`,
+      { method: "DELETE" }
+    ),
   listBgmTracks: () =>
     req<{ tracks: BgmTrackOption[]; active_track: string }>("/api/settings/bgm"),
   uploadBgmTrack: (file: File) => {

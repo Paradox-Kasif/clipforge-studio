@@ -523,3 +523,62 @@ def generate_fallback_stylized_cover(
     ]
     subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, creationflags=NO_WINDOW_FLAGS)
     return output_path
+
+
+def save_uploaded_9x16_cover(
+    raw_bytes: bytes,
+    output_path: Path,
+    *,
+    fit_mode: str = "cover",
+    target_w: int = 1080,
+    target_h: int = 1920,
+) -> Path:
+    """
+    Validate and normalize a user-uploaded image (PNG/JPG/WebP) into a crisp 1080x1920 JPEG 9:16 cover.
+    fit_mode:
+      - 'cover': aspect-preserving center crop filling 1080x1920 edge-to-edge (recommended for vertical art)
+      - 'contain_blur': preserves the entire image centered over a blurred backdrop (ideal for 16:9 / 1:1 art)
+    """
+    from io import BytesIO
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+    if not raw_bytes:
+        raise ValueError("Uploaded cover image is empty.")
+    if len(raw_bytes) > 20 * 1024 * 1024:
+        raise ValueError("Cover image exceeds 20 MB limit.")
+
+    try:
+        img = Image.open(BytesIO(raw_bytes))
+        img = ImageOps.exif_transpose(img)
+    except Exception as exc:
+        raise ValueError(f"Invalid image file: {exc}") from exc
+
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (11, 14, 20))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    else:
+        img = img.convert("RGB")
+
+    if fit_mode == "contain_blur":
+        backdrop = ImageOps.fit(
+            img, (target_w, target_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+        )
+        backdrop = backdrop.filter(ImageFilter.GaussianBlur(radius=28))
+        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.55)
+        fg = img.copy()
+        fg.thumbnail((target_w, target_h), Image.Resampling.LANCZOS)
+        x = (target_w - fg.width) // 2
+        y = (target_h - fg.height) // 2
+        backdrop.paste(fg, (x, y))
+        canvas = backdrop
+    else:
+        canvas = ImageOps.fit(
+            img, (target_w, target_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+        )
+
+    output_path = Path(output_path).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_path, format="JPEG", quality=94, optimize=True)
+    return output_path

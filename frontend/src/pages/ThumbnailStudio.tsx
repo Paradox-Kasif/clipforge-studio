@@ -88,7 +88,9 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<GeneratedThumbnailRecord | null>(null);
   const [imgVersion, setImgVersion] = useState(Date.now());
+  const [customCoverFitMode, setCustomCoverFitMode] = useState<"cover" | "contain_blur">("cover");
   const fileRef = useRef<HTMLInputElement>(null);
+  const customCoverRef = useRef<HTMLInputElement>(null);
 
   const loadHistory = async () => {
     try {
@@ -130,6 +132,31 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const handleUploadDirect9x16Cover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy("upload_cover");
+    try {
+      const created = await api.uploadStudioCover(file, {
+        fitMode: customCoverFitMode,
+        clipId: null,
+        hookText: file.name.replace(/\.[^.]+$/, "").slice(0, 48) || "Custom 9:16 Cover",
+      });
+      setHistory((prev) => [created, ...prev]);
+      setSelected(created);
+      setAspectRatio("9:16");
+      setImgVersion(Date.now());
+      notify(
+        `Uploaded custom 9:16 cover "${file.name}" (1080×1920). Apply it to any clip from the right panel.`
+      );
+    } catch (err: any) {
+      notify(err.message, "err");
+    } finally {
+      setBusy(null);
+      if (customCoverRef.current) customCoverRef.current.value = "";
     }
   };
 
@@ -238,6 +265,47 @@ export const ThumbnailStudio: React.FC<ThumbnailStudioProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Controls */}
         <div className="lg:col-span-5 studio-card p-5 space-y-5">
+          {/* Upload Ready-Made Custom 9:16 Cover */}
+          <div className="p-3.5 rounded-xl bg-obsidian-950/90 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                  Upload Ready-Made 9:16 Cover
+                </div>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Import your own PNG/JPG/WebP cover directly into the library (1080×1920).
+                </p>
+              </div>
+              <input
+                ref={customCoverRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp"
+                onChange={handleUploadDirect9x16Cover}
+                className="hidden"
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <select
+                aria-label="Custom 9:16 cover fit mode"
+                value={customCoverFitMode}
+                onChange={(e) => setCustomCoverFitMode(e.target.value as "cover" | "contain_blur")}
+                className="studio-input text-xs py-1.5 sm:flex-1"
+              >
+                <option value="cover">Fill 9:16 (Center-Crop)</option>
+                <option value="contain_blur">Fit Entire Image + Blur BG</option>
+              </select>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => customCoverRef.current?.click()}
+                className="studio-btn-secondary text-xs py-1.5 px-3 border-cyan-500/40 text-cyan-200 hover:bg-cyan-950/40 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {busy === "upload_cover" ? "Uploading..." : "Upload 9:16 Cover"}
+              </button>
+            </div>
+          </div>
+
           {/* Source Frame Picker (muted active state so Generate stays sole primary CTA) */}
           <div className="space-y-2.5">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-300">

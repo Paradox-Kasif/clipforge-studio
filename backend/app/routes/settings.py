@@ -15,7 +15,18 @@ from pydantic import BaseModel
 from ..config import TOKENS_DIR
 from ..models import DiscordLiveAlertRequest, SettingsPatchRequest, VideoOverlayItem
 from ..pipeline.bgm_engine import BGM_DIR, list_available_bgm_tracks, resolve_bgm_path
-from ..pipeline.intro_sfx import ensure_intro_sfx_wav
+from ..pipeline.intro_sfx import (
+    delete_custom_intro_audio,
+    delete_custom_outro_audio,
+    ensure_intro_sfx_wav,
+    list_intro_audio_tracks,
+    list_outro_audio_tracks,
+    resolve_intro_audio_path,
+    resolve_outro_audio_path,
+    save_custom_intro_audio,
+    save_custom_outro_audio,
+)
+from ..pipeline.renderer import INTRO_TRANSITIONS, OUTRO_TRANSITIONS
 from ..pipeline.overlays import (
     delete_overlay_asset,
     list_overlay_assets,
@@ -31,6 +42,7 @@ from ..publishers.youtube_shorts import (
     get_youtube_auth_status,
 )
 from ..state import AppContext
+from ..triggers.hotkey_listener import normalize_hotkey_combo
 
 router = APIRouter(tags=["settings"])
 
@@ -66,7 +78,37 @@ def get_settings(request: Request) -> dict[str, Any]:
 @router.patch("/api/settings")
 def patch_settings(body: SettingsPatchRequest, request: Request) -> dict[str, Any]:
     ctx = _ctx(request)
-    settings = ctx.db.update_settings(body.updates)
+    current = ctx.db.get_effective_settings()
+    updates = dict(body.updates)
+
+    # Normalize and validate hotkey combos before persisting
+    for key in ("hotkey_combo", "raw_replay_hotkey_combo"):
+        if key in updates and isinstance(updates[key], str) and updates[key].strip():
+            try:
+                updates[key] = normalize_hotkey_combo(updates[key])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    next_auto_on = bool(updates.get("hotkey_enabled", current.hotkey_enabled))
+    next_raw_on = bool(updates.get("raw_replay_hotkey_enabled", current.raw_replay_hotkey_enabled))
+    next_auto_combo = str(updates.get("hotkey_combo", current.hotkey_combo))
+    next_raw_combo = str(updates.get("raw_replay_hotkey_combo", current.raw_replay_hotkey_combo))
+    if next_auto_on and next_raw_on and next_auto_combo == next_raw_combo:
+        raise HTTPException(
+            status_code=400,
+            detail="Auto-Clip Hotkey and Raw Replay Hotkey cannot use the same key combination.",
+        )
+
+    if "obs_replay_buffer_duration_sec" in updates:
+        updates["obs_replay_buffer_duration_sec"] = max(
+            10, min(600, int(updates["obs_replay_buffer_duration_sec"]))
+        )
+    if "default_clip_duration_sec" in updates:
+        updates["default_clip_duration_sec"] = max(
+            5, min(300, int(updates["default_clip_duration_sec"]))
+        )
+
+    settings = ctx.db.update_settings(updates)
     ctx.coordinator.sync_settings_from_db()
     return {"settings": settings.to_public_dict()}
 
@@ -171,11 +213,121 @@ def preview_bgm_track(track_id: str = Query(...)):
 
 @router.get("/api/settings/sfx/{preset_id}/preview")
 def preview_intro_sfx(preset_id: str):
-    """Stream a synthesized intro sound effect WAV for in-browser listening."""
+    """Stream a synthesized or custom intro audio file for in-browser listening."""
     sfx_path = ensure_intro_sfx_wav(preset_id)
     if not sfx_path or not sfx_path.exists():
         raise HTTPException(status_code=404, detail="Sound effect preset not found or disabled")
-    return FileResponse(sfx_path, media_type="audio/wav")
+    ext_map = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+    }
+    return FileResponse(sfx_path, media_type=ext_map.get(sfx_path.suffix.lower(), "audio/wav"))
+
+
+@router.get("/api/settings/transitions")
+def list_video_transitions(request: Request) -> dict[str, Any]:
+    """Return all available intro and outro video transitions."""
+    settings = _ctx(request).db.get_effective_settings()
+    return {
+        "intro": INTRO_TRANSITIONS,
+        "outro": OUTRO_TRANSITIONS,
+        "active_intro": settings.intro_effect_style if settings.intro_effect_enabled else "none",
+        "active_outro": settings.outro_effect_style if settings.outro_effect_enabled else "none",
+    }
+
+
+@router.get("/api/settings/audio/intro")
+def list_intro_audio(request: Request) -> dict[str, Any]:
+    settings = _ctx(request).db.get_effective_settings()
+    return {
+        "tracks": list_intro_audio_tracks(),
+        "active_track": settings.intro_sfx_preset if settings.intro_sfx_enabled else "none",
+    }
+
+
+@router.get("/api/settings/audio/intro/preview")
+def preview_intro_audio_query(track_id: str = Query(...)):
+    audio_path = resolve_intro_audio_path(track_id)
+    if not audio_path or not audio_path.exists():
+        raise HTTPException(status_code=404, detail="Intro audio track not found or disabled")
+    ext_map = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg"}
+    return FileResponse(audio_path, media_type=ext_map.get(audio_path.suffix.lower(), "audio/wav"))
+
+
+@router.post("/api/settings/audio/intro/upload")
+async def upload_custom_intro_audio_route(
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    try:
+        track_id = save_custom_intro_audio(file.filename or "intro.mp3", file.file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _ctx(request).db.update_settings({"intro_sfx_preset": track_id, "intro_sfx_enabled": True})
+    return {
+        "track_id": track_id,
+        "tracks": list_intro_audio_tracks(),
+    }
+
+
+@router.delete("/api/settings/audio/intro/{filename}")
+def delete_custom_intro_audio_route(filename: str, request: Request) -> dict[str, Any]:
+    deleted = delete_custom_intro_audio(filename)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Custom intro audio not found")
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    if settings.intro_sfx_preset == f"custom:{filename}":
+        ctx.db.update_settings({"intro_sfx_preset": "esports_whoosh_pop"})
+    return {"deleted": True, "filename": filename, "tracks": list_intro_audio_tracks()}
+
+
+@router.get("/api/settings/audio/outro")
+def list_outro_audio(request: Request) -> dict[str, Any]:
+    settings = _ctx(request).db.get_effective_settings()
+    return {
+        "tracks": list_outro_audio_tracks(),
+        "active_track": settings.outro_audio_track if settings.outro_audio_enabled else "none",
+    }
+
+
+@router.get("/api/settings/audio/outro/preview")
+def preview_outro_audio_query(track_id: str = Query(...)):
+    audio_path = resolve_outro_audio_path(track_id)
+    if not audio_path or not audio_path.exists():
+        raise HTTPException(status_code=404, detail="Outro audio track not found or disabled")
+    ext_map = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg"}
+    return FileResponse(audio_path, media_type=ext_map.get(audio_path.suffix.lower(), "audio/wav"))
+
+
+@router.post("/api/settings/audio/outro/upload")
+async def upload_custom_outro_audio_route(
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    try:
+        track_id = save_custom_outro_audio(file.filename or "outro.mp3", file.file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _ctx(request).db.update_settings({"outro_audio_track": track_id, "outro_audio_enabled": True})
+    return {
+        "track_id": track_id,
+        "tracks": list_outro_audio_tracks(),
+    }
+
+
+@router.delete("/api/settings/audio/outro/{filename}")
+def delete_custom_outro_audio_route(filename: str, request: Request) -> dict[str, Any]:
+    deleted = delete_custom_outro_audio(filename)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Custom outro audio not found")
+    ctx = _ctx(request)
+    settings = ctx.db.get_effective_settings()
+    if settings.outro_audio_track == f"custom:{filename}":
+        ctx.db.update_settings({"outro_audio_track": "none", "outro_audio_enabled": False})
+    return {"deleted": True, "filename": filename, "tracks": list_outro_audio_tracks()}
 
 
 @router.post("/api/settings/bgm/upload")

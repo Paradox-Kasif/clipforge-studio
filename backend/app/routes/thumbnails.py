@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from ..config import FRAMES_DIR, TEMP_DIR, THUMBS_DIR
@@ -25,6 +25,7 @@ from ..pipeline.thumbnail_generator import (
     generate_ai_thumbnail,
     refine_ai_thumbnail,
     resolve_significant_moment_sec,
+    save_uploaded_9x16_cover,
 )
 from ..state import AppContext
 
@@ -239,6 +240,62 @@ def generate_studio_thumbnail(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         shutil.rmtree(ref_dir, ignore_errors=True)
+
+
+@router.post("/upload-cover")
+async def upload_studio_9x16_cover(
+    request: Request,
+    file: UploadFile = File(...),
+    fit_mode: str = Query(default="cover"),
+    clip_id: int | None = Query(default=None),
+    hook_text: str = Query(default="Custom 9:16 Cover"),
+) -> dict[str, Any]:
+    """Upload a custom 9:16 cover into the Thumbnail Studio gallery (and optionally apply to a clip)."""
+    ctx = _ctx(request)
+    orig_name = Path(file.filename or "cover.jpg").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported image format. Upload a .png, .jpg, .jpeg, or .webp image.",
+        )
+
+    raw_bytes = await file.read()
+    mode = "contain_blur" if fit_mode == "contain_blur" else "cover"
+    out_name = f"studio_9x16_custom_{int(time.time() * 1000)}.jpg"
+    out_path = THUMBS_DIR / out_name
+    try:
+        save_uploaded_9x16_cover(raw_bytes, out_path, fit_mode=mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    label = hook_text.strip() or Path(orig_name).stem[:48] or "Custom 9:16 Cover"
+    rec = ctx.db.create_thumbnail(
+        clip_id=clip_id,
+        aspect_ratio="9:16",
+        style_preset="custom_upload",
+        hook_text=label,
+        prompt_used=f"[Custom Upload • {mode}] {orig_name}",
+        source_frame_path=orig_name,
+        output_path=str(out_path),
+        interaction_id=None,
+    )
+
+    if clip_id is not None:
+        clip = ctx.db.get_clip(clip_id)
+        if clip:
+            dest = THUMBS_DIR / f"clip_{clip_id}_ai_cover.jpg"
+            shutil.copy2(out_path, dest)
+            updated_clip = ctx.db.update_clip(
+                clip_id,
+                ai_cover_path=str(dest),
+                cover_interaction_id=None,
+                use_ai_cover=True,
+            )
+            if updated_clip:
+                ctx.hub.publish_sync("clip_updated", updated_clip.model_dump())
+
+    return rec.model_dump()
 
 
 @router.post("/{thumb_id}/refine")
